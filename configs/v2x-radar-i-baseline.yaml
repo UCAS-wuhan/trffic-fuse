@@ -1,0 +1,34 @@
+dataset: v2x-radar-i
+source: /datasets/V2X-Radar-I
+camera: image_2
+split: val
+model:
+  backend: ultralytics
+  architecture: YOLOv8l
+  checkpoint: models/yolov8l.pt
+inference:
+  image_size: 640
+  confidence_threshold: 0.25
+  nms_iou_threshold: 0.7
+  device: "0"
+  batch_size: 16
+clustering:
+  algorithm: range_adaptive_dbscan
+  eps_x_base: 0.1
+  eps_y_base: 0.25
+  min_neighbors: 2
+  max_range_m: 100.0
+  min_abs_range_rate_mps: 0.1
+association:
+  algorithm: projected_centroid_hungarian
+  box_expansion: 1.2
+evaluation:
+  box_iou_threshold: 0.5
+  cluster_point_set_iou_threshold: 0.5
+output:
+  visualizations: 25
+coordinate_frame:
+  origin: image_2_device
+  x: right
+  y: forward
+  z: up
