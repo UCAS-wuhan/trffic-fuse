@@ -11,13 +11,26 @@ import numpy as np
 class ClusteringConfig:
     eps_x_base: float = 0.1
     eps_y_base: float = 0.25
+    eps_x_offset: float = 1.5
+    eps_y_offset: float = 1.5
+    max_z_difference_m: float | None = None
+    max_range_rate_difference_mps: float | None = None
     min_neighbors: int = 2
     max_range_m: float = 100.0
     min_abs_range_rate_mps: float = 0.1
 
     def __post_init__(self) -> None:
-        if self.eps_x_base <= 0 or self.eps_y_base <= 0:
-            raise ValueError("adaptive epsilon bases must be positive")
+        if self.eps_x_base < 0 or self.eps_y_base < 0:
+            raise ValueError("adaptive epsilon slopes cannot be negative")
+        if self.eps_x_offset <= 0 or self.eps_y_offset <= 0:
+            raise ValueError("adaptive epsilon offsets must be positive")
+        if self.max_z_difference_m is not None and self.max_z_difference_m <= 0:
+            raise ValueError("maximum Z difference must be positive")
+        if (
+            self.max_range_rate_difference_mps is not None
+            and self.max_range_rate_difference_mps <= 0
+        ):
+            raise ValueError("maximum range-rate difference must be positive")
         if self.min_neighbors < 1:
             raise ValueError("min_neighbors must be at least one")
         if self.max_range_m <= 0 or self.min_abs_range_rate_mps < 0:
@@ -76,17 +89,27 @@ def range_adaptive_dbscan(
         return ClusteringResult((), (), (), rejected_indices)
 
     xy = np.column_stack((filtered["x"], filtered["y"])).astype(float)
+    z = np.asarray(filtered["z"], dtype=float)
+    range_rate = np.asarray(filtered["range_rate"], dtype=float)
     labels = np.zeros(len(filtered), dtype=int)
 
     def neighbors(point_index: int) -> list[int]:
         radius = max(float(filtered["range"][point_index]), 0.0)
-        eps_x = 1.5 + config.eps_x_base * np.sqrt(radius)
-        eps_y = 1.5 + config.eps_y_base * np.sqrt(radius)
+        eps_x = config.eps_x_offset + config.eps_x_base * np.sqrt(radius)
+        eps_y = config.eps_y_offset + config.eps_y_base * np.sqrt(radius)
         differences = xy - xy[point_index]
         distance_squared = (differences[:, 0] / eps_x) ** 2 + (differences[:, 1] / eps_y) ** 2
+        eligible = distance_squared < 1.0
+        if config.max_z_difference_m is not None:
+            eligible &= np.abs(z - z[point_index]) <= config.max_z_difference_m
+        if config.max_range_rate_difference_mps is not None:
+            eligible &= (
+                np.abs(range_rate - range_rate[point_index])
+                <= config.max_range_rate_difference_mps
+            )
         return [
             index
-            for index in np.flatnonzero(distance_squared < 1.0).tolist()
+            for index in np.flatnonzero(eligible).tolist()
             if index != point_index
         ]
 

@@ -59,6 +59,34 @@ def test_compose_radar_to_camera_uses_rectification_lidar_and_radar_order():
     assert point[0] == pytest.approx([1.0, 2.0, 0.0])
 
 
+def test_full_projection_chain_uses_non_commuting_transform_order():
+    radar_to_lidar = np.array(
+        [[0.0, -1.0, 0.0, 1.0], [1.0, 0.0, 0.0, 2.0], [0.0, 0.0, 1.0, 3.0]]
+    )
+    lidar_to_camera = np.array(
+        [[0.0, -1.0, 0.0, 4.0], [0.0, 0.0, -1.0, 5.0], [1.0, 0.0, 0.0, 6.0]]
+    )
+    rectification = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    projection = np.array(
+        [[100.0, 0.0, 50.0, 10.0], [0.0, 100.0, 40.0, 20.0], [0.0, 0.0, 1.0, 0.0]]
+    )
+    calibration = V2XCalibration(
+        projection=projection,
+        rectification=rectification,
+        lidar_to_camera=lidar_to_camera,
+        radar_to_lidar=radar_to_lidar,
+        radar_to_camera=np.zeros((3, 4)),
+    )
+
+    transform = compose_radar_to_camera(calibration)
+    camera_point = transform_points(np.array([[2.0, 1.0, 3.0]]), transform)
+    uv = project_radar_to_image(np.array([[2.0, 1.0, 3.0]]), transform, projection)
+
+    # Hand chain: radar -> (0,4,6) lidar -> (0,-1,6) camera -> (1,0,6) rectified.
+    assert camera_point[0] == pytest.approx([1.0, 0.0, 6.0])
+    assert uv[0] == pytest.approx([410.0 / 6.0, 260.0 / 6.0])
+
+
 def test_points_in_kitti_box_uses_bottom_center():
     points = np.array([[0.0, 1.0, 10.0], [0.0, 3.1, 10.0], [3.0, 1.0, 10.0]])
 

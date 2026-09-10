@@ -72,3 +72,49 @@ def test_clustering_is_deterministic_and_does_not_mutate_input():
 
     assert first == second
     np.testing.assert_array_equal(points, before)
+
+
+def test_clustering_does_not_merge_points_separated_by_height_or_velocity():
+    points = _points(
+        [
+            (1, 10.0, 1.0, 1.0, 0.0, 0.0, 0.0),
+            (2, 10.0, 1.1, 1.0, 0.1, 0.0, 0.0),
+            (3, 10.0, 0.9, 1.0, 0.2, 0.0, 0.0),
+            (4, 10.0, 4.0, 1.0, 0.0, 0.0, 2.0),
+            (5, 10.0, 4.1, 1.0, 0.1, 0.0, 2.0),
+            (6, 10.0, 3.9, 1.0, 0.2, 0.0, 2.0),
+        ]
+    )
+    config = ClusteringConfig(
+        max_z_difference_m=0.5,
+        max_range_rate_difference_mps=0.5,
+    )
+
+    result = range_adaptive_dbscan(points, config)
+
+    assert [cluster.point_indices for cluster in result.clusters] == [(1, 2, 3), (4, 5, 6)]
+
+
+def test_clustering_offsets_control_near_range_connectivity():
+    points = _points(
+        [
+            (1, 5.0, 1.0, 1.0, 0.0, 0.0, 0.0),
+            (2, 5.0, 1.0, 1.0, 0.2, 0.0, 0.0),
+            (3, 5.0, 1.0, 1.0, 0.4, 0.0, 0.0),
+            (4, 5.0, 1.0, 1.0, 1.3, 0.0, 0.0),
+            (5, 5.0, 1.0, 1.0, 1.5, 0.0, 0.0),
+            (6, 5.0, 1.0, 1.0, 1.7, 0.0, 0.0),
+        ]
+    )
+
+    result = range_adaptive_dbscan(
+        points,
+        ClusteringConfig(
+            eps_x_base=0.01,
+            eps_y_base=0.01,
+            eps_x_offset=0.3,
+            eps_y_offset=0.3,
+        ),
+    )
+
+    assert [cluster.point_indices for cluster in result.clusters] == [(1, 2, 3), (4, 5, 6)]

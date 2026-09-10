@@ -40,6 +40,8 @@ class Association:
     box_index: int
     det_id: int | None
     cost: float
+    anchor_kind: str = "centroid"
+    anchor_uv: tuple[float, float] = (float("nan"), float("nan"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +50,18 @@ class AssociationResult:
     candidates: tuple[AssociationCandidate, ...]
     unmatched_cluster_ids: tuple[int, ...]
     unmatched_box_indices: tuple[int, ...]
+
+
+def association_anchor_xyz(
+    cluster: Cluster, association: Association
+) -> tuple[float, float, float]:
+    if cluster.cluster_id != association.cluster_id:
+        raise ValueError("cluster and association IDs do not match")
+    if association.anchor_kind == "centroid":
+        return cluster.centroid_xyz
+    if association.anchor_kind == "closest_point":
+        return cluster.closest_point_xyz
+    raise ValueError(f"unknown association anchor kind: {association.anchor_kind}")
 
 
 def _camera_points(points_xyz: np.ndarray, radar_to_camera: np.ndarray) -> np.ndarray:
@@ -137,6 +151,7 @@ def associate_clusters_to_boxes(
     )
     invalid_cost = 1e9
     costs = np.full((len(clusters), len(boxes)), invalid_cost, dtype=float)
+    anchors: dict[tuple[int, int], tuple[str, tuple[float, float]]] = {}
     candidates = []
     for cluster_index, cluster in enumerate(clusters):
         for box_position, box in enumerate(boxes):
@@ -149,8 +164,11 @@ def associate_clusters_to_boxes(
             center = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
             size = np.array([x1 - x0, y1 - y0])
             projected = centroid_uv[cluster_index] if centroid_inside else closest_uv[cluster_index]
+            anchor_kind = "centroid" if centroid_inside else "closest_point"
+            anchor_uv = tuple(float(value) for value in projected)
             cost = float(np.linalg.norm((projected - center) / size))
             costs[cluster_index, box_position] = cost
+            anchors[(cluster_index, box_position)] = (anchor_kind, anchor_uv)
             candidates.append(
                 AssociationCandidate(
                     cluster.cluster_id,
@@ -166,12 +184,15 @@ def associate_clusters_to_boxes(
     for row, column in zip(row_indices, column_indices, strict=True):
         if costs[row, column] >= invalid_cost:
             continue
+        anchor_kind, anchor_uv = anchors[(int(row), int(column))]
         assignments.append(
             Association(
                 clusters[row].cluster_id,
                 boxes[column].box_index,
                 boxes[column].det_id,
                 float(costs[row, column]),
+                anchor_kind,
+                anchor_uv,
             )
         )
     assignments.sort(key=lambda item: (item.cluster_id, item.box_index))

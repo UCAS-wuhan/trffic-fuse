@@ -33,6 +33,8 @@ def _write_outputs(root: Path, *, forbidden_column: bool = False) -> tuple[Path,
         "y": 20.0,
         "z": 0.5,
         "cluster_id": 0,
+        "association_anchor_kind": "closest_point",
+        "association_anchor_uv": "[10.0, 20.0]",
     }
     if forbidden_column:
         target["ground_truth_det_id"] = "leak"
@@ -45,10 +47,23 @@ def _write_outputs(root: Path, *, forbidden_column: bool = False) -> tuple[Path,
         "y": None,
         "z": None,
         "cluster_id": None,
+        "association_anchor_kind": None,
+        "association_anchor_uv": "[]",
     }
     pd.DataFrame([target, vision_only]).to_parquet(
         fusion / "tables/fused_targets.parquet", index=False
     )
+    pd.DataFrame(
+        [
+            {
+                "scene_id": "v2x-radar-i",
+                "frame_id": "000001",
+                "cluster_id": 0,
+                "anchor_kind": "closest_point",
+                "anchor_uv": "[10.0, 20.0]",
+            }
+        ]
+    ).to_parquet(fusion / "tables/associations.parquet", index=False)
     return detection, fusion
 
 
@@ -77,4 +92,36 @@ def test_validate_v2x_outputs_rejects_corrupted_aggregate_counts(tmp_path):
     )
 
     with pytest.raises(ValueError, match="fused_targets"):
+        validate_v2x_outputs(detection, fusion, expected_frames=2)
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "message"),
+    [
+        ("association_anchor_kind", None, "anchor kind"),
+        ("association_anchor_kind", "nearest", "anchor kind"),
+        ("association_anchor_uv", "[10.0, NaN]", "anchor UV"),
+    ],
+)
+def test_validate_v2x_outputs_rejects_invalid_fused_anchor_contract(
+    tmp_path, column, value, message
+):
+    detection, fusion = _write_outputs(tmp_path)
+    path = fusion / "tables/fused_targets.parquet"
+    targets = pd.read_parquet(path)
+    targets.at[0, column] = value
+    targets.to_parquet(path, index=False)
+
+    with pytest.raises(ValueError, match=message):
+        validate_v2x_outputs(detection, fusion, expected_frames=2)
+
+
+def test_validate_v2x_outputs_rejects_anchor_mismatch_between_tables(tmp_path):
+    detection, fusion = _write_outputs(tmp_path)
+    path = fusion / "tables/associations.parquet"
+    associations = pd.read_parquet(path)
+    associations.at[0, "anchor_kind"] = "centroid"
+    associations.to_parquet(path, index=False)
+
+    with pytest.raises(ValueError, match="anchor metadata mismatch"):
         validate_v2x_outputs(detection, fusion, expected_frames=2)

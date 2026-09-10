@@ -18,6 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 detector = ["ultralytics>=8.3,<9"]
+viewer = ["open3d>=0.19,<0.20"]
 
 [project.scripts]
 trafficfuse = "trafficfuse.cli:main"

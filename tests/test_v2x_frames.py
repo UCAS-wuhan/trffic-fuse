@@ -6,6 +6,7 @@ import pytest
 
 from trafficfuse.adapters import get_adapter
 from trafficfuse.adapters.base import ConversionOptions
+from trafficfuse.fusion.association import project_radar_to_image
 from trafficfuse.v2x.frames import (
     iter_v2x_frames,
     load_v2x_calibration,
@@ -90,6 +91,30 @@ def test_load_v2x_calibration_composes_radar_to_camera_in_sensor_order(tmp_path)
     assert calibration.projection.shape == (3, 4)
     assert calibration.radar_to_camera.shape == (3, 4)
     assert calibration.radar_to_camera[:, 3] == pytest.approx([1.0, 2.0, 0.0])
+
+
+def test_load_v2x_calibration_preserves_non_commuting_full_projection_chain(tmp_path):
+    path = tmp_path / "calib.txt"
+    path.write_text(
+        "P2: 100 0 50 10 0 100 40 20 0 0 1 0\n"
+        "R0_rect: 0 -1 0 1 0 0 0 0 1\n"
+        "Tr_velo_to_cam: 0 -1 0 4 0 0 -1 5 1 0 0 6\n"
+        "Tr_radar_to_velo: 0 -1 0 1 1 0 0 2 0 0 1 3\n",
+        encoding="utf-8",
+    )
+
+    calibration = load_v2x_calibration(path)
+    uv = project_radar_to_image(
+        np.array([[2.0, 1.0, 3.0]]),
+        calibration.radar_to_camera,
+        calibration.projection,
+    )
+
+    np.testing.assert_allclose(
+        calibration.radar_to_camera,
+        [[0.0, 0.0, 1.0, -2.0], [-1.0, 0.0, 0.0, 2.0], [0.0, -1.0, 0.0, 7.0]],
+    )
+    assert uv[0] == pytest.approx([410.0 / 6.0, 260.0 / 6.0])
 
 
 def test_iter_v2x_frames_obeys_imageset_order(v2x_fixture):

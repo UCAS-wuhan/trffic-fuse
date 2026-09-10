@@ -92,6 +92,10 @@ def export_company_targets(
                 "class_name": row.get("class_name", "unknown"),
                 "bbox_xyxy": _json_list(row.get("bbox_xyxy")),
                 "detector_confidence": _nullable(row.get("detector_confidence")),
+                "association_anchor_kind": _nullable(
+                    row.get("association_anchor_kind")
+                ),
+                "association_anchor_uv": _json_list(row.get("association_anchor_uv")),
                 "position": {axis: _nullable(row.get(axis)) for axis in ("x", "y", "z")},
                 "radial_velocity": _nullable(row.get("radial_velocity")),
                 "cluster_id": int(cluster_id) if cluster_id is not None else None,

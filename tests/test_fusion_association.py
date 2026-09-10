@@ -3,6 +3,7 @@ import numpy as np
 from trafficfuse.fusion.association import (
     VisionBox,
     associate_clusters_to_boxes,
+    association_anchor_xyz,
     expand_bbox,
     project_radar_to_image,
     radar_to_device,
@@ -61,6 +62,8 @@ def test_hungarian_association_is_one_to_one_and_deterministic():
     assert result.unmatched_cluster_ids == ()
     assert result.unmatched_box_indices == ()
     assert len(result.candidates) == 3
+    assert result.assignments[0].anchor_kind == "centroid"
+    assert result.assignments[0].anchor_uv == (50.0, 40.0)
 
 
 def test_association_retains_explicit_unmatched_objects():
@@ -103,6 +106,9 @@ def test_association_uses_closest_point_when_centroid_is_behind_camera():
 
     assert [(item.cluster_id, item.box_index) for item in result.assignments] == [(5, 0)]
     assert np.isfinite(result.assignments[0].cost)
+    assert result.assignments[0].anchor_kind == "closest_point"
+    assert result.assignments[0].anchor_uv == (50.0, 40.0)
+    assert association_anchor_xyz(cluster, result.assignments[0]) == (0.0, 0.0, 10.0)
 
 
 def test_real_detector_visualization_label_includes_confidence_only_for_predictions():

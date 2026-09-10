@@ -115,6 +115,48 @@ def test_v2x_fusion_rejects_incomplete_detection_cache(tmp_path):
         )
 
 
+def test_v2x_fusion_uses_closest_point_for_position_when_centroid_is_outside_box(tmp_path):
+    source = _write_source(tmp_path / "source")
+    radar = np.array(
+        [
+            [0.0, 1.0, 10.0, np.sqrt(101.0), 1.0],
+            [5.0, 1.0, 10.0, np.sqrt(126.0), 1.0],
+            [5.0, 1.0, 10.1, np.sqrt(128.01), 1.0],
+        ],
+        dtype="<f4",
+    )
+    radar.tofile(source / "training/radar/000001.bin")
+    detection_cache = run_v2x_detection(
+        source,
+        tmp_path / "detections",
+        FakeDetector(),
+        V2XDetectionConfig(split="val", max_frames=1),
+    )
+
+    output = run_v2x_fusion_baseline(
+        source,
+        tmp_path / "fusion",
+        V2XFusionConfig(
+            split="val",
+            max_frames=1,
+            detections=detection_cache,
+            clustering=ClusteringConfig(
+                eps_x_base=0.0,
+                eps_y_base=0.0,
+                eps_x_offset=10.0,
+                eps_y_offset=10.0,
+                min_neighbors=1,
+            ),
+        ),
+    )
+
+    target = pd.read_parquet(output / "tables/fused_targets.parquet").iloc[0]
+    association = pd.read_parquet(output / "tables/associations.parquet").iloc[0]
+    assert target["association_anchor_kind"] == "closest_point"
+    assert association["anchor_kind"] == "closest_point"
+    assert target[["x", "y", "z"]].tolist() == pytest.approx([0.0, 10.0, -1.0])
+
+
 def test_v2x_fusion_preserves_complete_schemas_when_every_result_is_empty(tmp_path):
     source = _write_source(tmp_path / "source")
     detection_cache = run_v2x_detection(

@@ -16,7 +16,11 @@ from trafficfuse.detection.cache import (
     load_detection_matches,
     load_detection_metadata,
 )
-from trafficfuse.fusion.association import VisionBox, associate_clusters_to_boxes
+from trafficfuse.fusion.association import (
+    VisionBox,
+    associate_clusters_to_boxes,
+    association_anchor_xyz,
+)
 from trafficfuse.fusion.clustering import ClusteringConfig, range_adaptive_dbscan
 from trafficfuse.fusion.evaluation import evaluate_associations, evaluate_clusters
 from trafficfuse.fusion.visualization import render_fusion_frame
@@ -26,6 +30,9 @@ from trafficfuse.v2x.detection import v2x_camera_truth
 from trafficfuse.v2x.frames import iter_v2x_frames
 from trafficfuse.v2x.geometry import camera_to_device, derive_radar_truth, transform_points
 from trafficfuse.v2x.radar import read_v2x_radar
+
+ASSOCIATION_ALGORITHM = "projected_anchor_hungarian"
+CLUSTERING_ALGORITHM = "range_adaptive_dbscan"
 
 COMMON_COLUMNS = [
     "scene_id",
@@ -57,6 +64,8 @@ ASSOCIATION_COLUMNS = COMMON_COLUMNS + [
     "box_index",
     "det_id",
     "cost",
+    "anchor_kind",
+    "anchor_uv",
     "radar_ground_truth_det_id",
     "vision_ground_truth_det_id",
     "is_correct",
@@ -79,6 +88,8 @@ FUSED_TARGET_COLUMNS = COMMON_COLUMNS + [
     "detector_class_id",
     "detector_class_name",
     "detector_confidence",
+    "association_anchor_kind",
+    "association_anchor_uv",
     "model_name",
     "model_sha256",
     "fusion_status",
@@ -116,6 +127,8 @@ class V2XFusionConfig:
     max_frames: int | None = None
     detections: Path | None = None
     visualization_count: int = 0
+    clustering_algorithm: str = CLUSTERING_ALGORITHM
+    association_algorithm: str = ASSOCIATION_ALGORITHM
 
     def __post_init__(self) -> None:
         if self.detections is None:
@@ -128,6 +141,16 @@ class V2XFusionConfig:
             raise ValueError("cluster_iou_threshold must be between zero and one")
         if self.visualization_count < 0:
             raise ValueError("visualization_count cannot be negative")
+        if self.clustering_algorithm != CLUSTERING_ALGORITHM:
+            raise ValueError(
+                f"clustering algorithm must be {CLUSTERING_ALGORITHM}, "
+                f"got {self.clustering_algorithm}"
+            )
+        if self.association_algorithm != ASSOCIATION_ALGORITHM:
+            raise ValueError(
+                f"association algorithm must be {ASSOCIATION_ALGORITHM}, "
+                f"got {self.association_algorithm}"
+            )
 
 
 def _vision_boxes(detections: tuple[Detection, ...]) -> list[VisionBox]:
@@ -278,8 +301,9 @@ def run_v2x_fusion_baseline(
             if cluster is None:
                 device_position = (None, None, None)
             else:
+                radar_position = association_anchor_xyz(cluster, assignment)
                 camera_position = transform_points(
-                    np.asarray([cluster.centroid_xyz]), frame.calibration.radar_to_camera
+                    np.asarray([radar_position]), frame.calibration.radar_to_camera
                 )
                 device_position = tuple(camera_to_device(camera_position)[0])
             target_rows.append(
@@ -302,10 +326,16 @@ def run_v2x_fusion_baseline(
                     "detector_class_id": box.detector_class_id,
                     "detector_class_name": box.detector_class_name,
                     "detector_confidence": box.confidence,
+                    "association_anchor_kind": assignment.anchor_kind if assignment else None,
+                    "association_anchor_uv": assignment.anchor_uv if assignment else (),
                     "model_name": detector_runtime.get("model_name"),
                     "model_sha256": detector_runtime.get("model_sha256"),
                     "fusion_status": "fused" if cluster else "vision_only",
-                    "quality_flags": [] if cluster else ["unassociated_radar"],
+                    "quality_flags": (
+                        ["association_uses_closest_point"]
+                        if assignment and assignment.anchor_kind == "closest_point"
+                        else ([] if cluster else ["unassociated_radar"])
+                    ),
                 }
             )
         detector_row = cached_frame_rows[key]
@@ -335,7 +365,7 @@ def run_v2x_fusion_baseline(
             }
         )
         if len(visualization_items) < config.visualization_count:
-            visualization_items.append((frame, boxes, clustering.clusters, associations))
+            visualization_items.append((frame, boxes, points, clustering, associations))
     aggregate = _aggregate(metric_rows)
     config_payload = {
         **asdict(config),
@@ -403,12 +433,13 @@ def run_v2x_fusion_baseline(
             writer.path("tables/frame_metrics.parquet"), metric_rows, FRAME_METRIC_COLUMNS
         )
         writer.write_json("metrics.json", metrics)
-        for frame, boxes, clusters, associations in visualization_items:
+        for frame, boxes, points, clustering, associations in visualization_items:
             render_fusion_frame(
                 frame.camera_path,
                 writer.path(f"samples/{frame.frame_id}.png"),
                 boxes,
-                clusters,
+                points,
+                clustering,
                 associations,
                 frame.calibration,
             )

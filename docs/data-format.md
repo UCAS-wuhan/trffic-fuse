@@ -29,6 +29,7 @@
 - `x/y/z`：相机设备坐标，X 向右、Y 向前、Z 向上；
 - `radial_velocity`；
 - `cluster_id/point_indices`；
+- `association_anchor_kind/association_anchor_uv`：实际使用的质心或最近点投影锚点；
 - `model_name/model_sha256`；
 - `fusion_status`：`fused` 或 `vision_only`。
 

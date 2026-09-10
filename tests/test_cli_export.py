@@ -51,6 +51,12 @@ def test_company_export_groups_v2x_targets_by_frame_and_preserves_contract(tmp_p
                 "class_name": "car",
                 "bbox_xyxy": "[1.0, 2.0, 3.0, 4.0]",
                 "detector_confidence": 0.9,
+                "association_anchor_kind": (
+                    "centroid" if frame_id == "000001" else None
+                ),
+                "association_anchor_uv": (
+                    "[20.0, 30.0]" if frame_id == "000001" else "[]"
+                ),
                 "coordinate_frame": "camera_device",
                 "x": 1.0 if frame_id == "000001" else np.nan,
                 "y": 20.0 if frame_id == "000001" else np.nan,
@@ -84,6 +90,8 @@ def test_company_export_groups_v2x_targets_by_frame_and_preserves_contract(tmp_p
     assert first["bbox_xyxy"] == [1.0, 2.0, 3.0, 4.0]
     assert first["point_indices"] == [4, 8]
     assert first["cluster_id"] == 3
+    assert first["association_anchor_kind"] == "centroid"
+    assert first["association_anchor_uv"] == [20.0, 30.0]
     second = payloads[1]["targets"][0]
     assert second["position"] == {"x": None, "y": None, "z": None}
     assert second["quality_flags"] == ["unassociated_radar"]

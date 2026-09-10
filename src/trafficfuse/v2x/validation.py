@@ -40,6 +40,32 @@ def _assert_metric(aggregate: dict[str, Any], name: str, actual: int) -> None:
         raise ValueError(f"aggregate {name}={aggregate[name]} does not match table value {actual}")
 
 
+def _sequence_array(value: Any) -> np.ndarray:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return np.asarray(value)
+    return np.asarray(value)
+
+
+def _finite_pair(value: Any) -> bool:
+    try:
+        array = _sequence_array(value).astype(float)
+    except (TypeError, ValueError):
+        return False
+    return array.shape == (2,) and bool(np.isfinite(array).all())
+
+
+def _empty_sequence(value: Any) -> bool:
+    if value is None:
+        return True
+    try:
+        return _sequence_array(value).size == 0
+    except (TypeError, ValueError):
+        return False
+
+
 def validate_v2x_outputs(
     detection_dir: Path | str,
     fusion_dir: Path | str,
@@ -92,6 +118,8 @@ def validate_v2x_outputs(
         "y",
         "z",
         "cluster_id",
+        "association_anchor_kind",
+        "association_anchor_uv",
     }
     missing_columns = required_target_columns - set(targets.columns)
     if missing_columns:
@@ -117,8 +145,56 @@ def validate_v2x_outputs(
         raise ValueError("fused targets must have coordinates and a cluster_id")
     if not np.isfinite(fused[["x", "y", "z"]].to_numpy(dtype=float)).all():
         raise ValueError("fused target coordinates must be finite")
+    valid_anchor_kinds = {"centroid", "closest_point"}
+    if fused["association_anchor_kind"].isna().any():
+        raise ValueError("fused targets must contain an association anchor kind")
+    fused_anchor_kinds = set(fused["association_anchor_kind"].astype(str))
+    if not fused_anchor_kinds <= valid_anchor_kinds:
+        raise ValueError(f"unknown association anchor kind: {sorted(fused_anchor_kinds)}")
+    if not fused["association_anchor_uv"].map(_finite_pair).all():
+        raise ValueError("fused target association anchor UV must be a finite pair")
     if vision_only[["x", "y", "z", "cluster_id"]].notna().any(axis=None):
         raise ValueError("vision-only targets cannot contain radar coordinates or a cluster_id")
+    if vision_only["association_anchor_kind"].notna().any():
+        raise ValueError("vision-only targets cannot contain an association anchor kind")
+    if not vision_only["association_anchor_uv"].map(_empty_sequence).all():
+        raise ValueError("vision-only targets cannot contain association anchor UV")
+
+    associations = _read_table(fusion_root, "associations.parquet")
+    required_association_columns = {
+        "scene_id",
+        "frame_id",
+        "cluster_id",
+        "anchor_kind",
+        "anchor_uv",
+    }
+    missing_association_columns = required_association_columns - set(associations.columns)
+    if missing_association_columns:
+        raise ValueError(
+            "associations is missing columns: " f"{sorted(missing_association_columns)}"
+        )
+    if len(associations) != len(fused):
+        raise ValueError("association row count must equal fused target count")
+    association_by_cluster = {}
+    for row in associations.itertuples(index=False):
+        key = (str(row.scene_id), str(row.frame_id), int(row.cluster_id))
+        if key in association_by_cluster:
+            raise ValueError("associations contains duplicate frame/cluster rows")
+        association_by_cluster[key] = (str(row.anchor_kind), row.anchor_uv)
+    for row in fused.itertuples(index=False):
+        key = (str(row.scene_id), str(row.frame_id), int(row.cluster_id))
+        association_anchor = association_by_cluster.get(key)
+        if association_anchor is None:
+            raise ValueError("fused target has no matching association row")
+        kind_matches = str(row.association_anchor_kind) == association_anchor[0]
+        uv_matches = _finite_pair(association_anchor[1]) and np.allclose(
+            _sequence_array(row.association_anchor_uv).astype(float),
+            _sequence_array(association_anchor[1]).astype(float),
+            rtol=0.0,
+            atol=1e-9,
+        )
+        if not kind_matches or not uv_matches:
+            raise ValueError("association anchor metadata mismatch between output tables")
 
     expected_targets = int(detection_frames["detection_count"].sum())
     if len(targets) != expected_targets:
@@ -158,7 +234,6 @@ def validate_v2x_outputs(
             clusters = _read_table(fusion_root, "radar_clusters.parquet")
             _assert_metric(aggregate, "clusters", len(clusters))
         if "fused_targets" in aggregate:
-            associations = _read_table(fusion_root, "associations.parquet")
             _assert_metric(aggregate, "fused_targets", len(associations))
 
     return {
