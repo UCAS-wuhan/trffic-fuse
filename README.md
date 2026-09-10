@@ -18,7 +18,7 @@ TrafficFuse 是面向本地 V2X-Radar-I 的路侧雷达—视觉研究工具。�
 ## 容器内使用
 
 ```bash
-cd /workspace/TrafficFuse
+cd /workspace/TrafficFuse/trafficfuse
 pip install -e .
 trafficfuse inspect v2x-radar-i /datasets/V2X-Radar-I
 ```
