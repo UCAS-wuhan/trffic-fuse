@@ -1,0 +1,7 @@
+# Existing GPU PyTorch environment; never auto-download or replace torch.
+dim: 256
+chunk: 8
+epochs: 20
+wait: 12
+device: cuda:0
+max_seconds: 180
