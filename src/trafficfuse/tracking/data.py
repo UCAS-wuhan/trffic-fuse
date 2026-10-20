@@ -12,7 +12,10 @@ from PIL import Image
 def read_sequence(manifest, device="cpu"):
     path = Path(manifest)
     meta = json.loads(path.read_text())
-    if meta["coordinate_frame"] != "road_metres" or meta["timestamp_unit"] != "seconds":
+    coordinate_ok = meta["coordinate_frame"] == "road_metres" or (
+        meta["coordinate_frame"] == "camera_xz_metres" and meta.get("simulation") is True
+    )
+    if not coordinate_ok or meta["timestamp_unit"] != "seconds":
         raise ValueError("explicit road_metres coordinates and seconds are required")
     if meta["split"] not in ("train", "val", "test") or not meta["scene_id"]:
         raise ValueError("sequence must declare scene and split")

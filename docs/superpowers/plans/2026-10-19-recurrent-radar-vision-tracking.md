@@ -10,6 +10,15 @@
 
 **Spec:** `docs/superpowers/specs/2026-10-19-recurrent-radar-vision-tracking-design.md`
 
+## 执行记录（2026-10-20）
+
+已实现核心、接口、绑定/损失、TBPTT、检查点、流式入口、三组评估、可视化与文档。
+实际文件合并为 model.py、runtime.py、pipeline.py、data.py、synthetic.py 与统一 __main__.py。
+用户确认使用现有 GPU PyTorch，撤销初期 CPU 环境方案；训练不安装或替换 torch。
+用户确认公司数据不在本机，新增 v2x_simulation.py 从真实点迹独立聚合代理目标，并显式模拟静态缺失序列。
+最终151项测试通过。短程训练与两分钟模拟均已执行，但行为验收未通过；具体证据以 docs/validation-report.md 为准。
+因此“实现已交付”不意味着本计划最初的学习效果目标已实现；不把任务复选框全部打勾掩盖失败。
+
 ## Global Constraints
 
 - Preserve existing Git history and unrelated dirty files; never stage `.gitignore` or Depth Anything documents.

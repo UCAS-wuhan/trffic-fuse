@@ -26,6 +26,8 @@ def main():
     parser.add_argument("--epochs", type=int, default=20)
     parser.add_argument("--wait", type=int, default=120)
     parser.add_argument("--dim", type=int, default=256)
+    parser.add_argument("--slots", type=int, default=8)
+    parser.add_argument("--births", type=int, default=4)
     parser.add_argument("--chunk", type=int, default=8)
     parser.add_argument("--max-seconds", type=int, default=180)
     parser.add_argument("--resume")
@@ -55,6 +57,8 @@ def main():
             relations=not args.no_relations,
             manifest=args.manifest,
             max_seconds=args.max_seconds,
+            slots=args.slots,
+            births=args.births,
         )
     else:
         model, _ = load_checkpoint(args.checkpoint, args.device)

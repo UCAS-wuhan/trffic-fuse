@@ -34,6 +34,8 @@ def train(
     manifest=None,
     max_seconds=300,
     lr=0.001,
+    slots=8,
+    births=4,
 ):
     if epochs < 1 or chunk < 1 or max_seconds <= 0:
         raise ValueError("positive epochs, chunk and time budget required")
@@ -41,7 +43,7 @@ def train(
     torch.manual_seed(7)
     if str(device).startswith("cuda"):
         torch.cuda.set_per_process_memory_fraction(0.2, device)
-    config = dict(dim=dim, slots=8, births=4, relations=relations)
+    config = dict(dim=dim, slots=slots, births=births, relations=relations)
     model = FusionTracker(**config).to(device)
     start_epoch, history = 0, []
     if resume:
@@ -156,8 +158,8 @@ def metrics(records, truths):
         last_time = timestamp
         for target in targets:
             identity = target["id"]
-            if not target.get("visible", True):
-                hidden_start.setdefault(identity, timestamp)
+            if not target.get("visible", True) and identity not in hidden_start:
+                hidden_start[identity] = timestamp
                 if identity in previous:
                     recovery_candidates.setdefault(identity, previous[identity])
         matched = {}
@@ -193,9 +195,13 @@ def metrics(records, truths):
                 max(0, int((distance[:, j] < 3.0).sum()) - 1) for j in range(len(targets))
             )
         misses += len(targets) - len(matched)
-        false_positive += len(records_at_frame) - len(matched)
-        if not targets:
-            false_retention += len(records_at_frame) * dt
+        if gt.get("complete", False):
+            false_positive += len(records_at_frame) - len(matched)
+            present_ids = {t["id"] for t in gt["targets"] if t.get("existence", True)}
+            departed_tracks = {
+                track for identity, track in previous.items() if identity not in present_ids
+            }
+            false_retention += sum(r["track_id"] in departed_tracks for r in records_at_frame) * dt
         for target in targets:
             identity = target["id"]
             if target.get("visible", True) and identity in hidden_start:
@@ -223,7 +229,7 @@ def metrics(records, truths):
     )
 
 
-def preview(frame, predictions, path):
+def preview(frame, predictions, path, history=None):
     image = Image.fromarray(
         (frame["images"][0].detach().cpu().permute(1, 2, 0).numpy().clip(0, 1) * 255).astype(
             "uint8"
@@ -233,14 +239,34 @@ def preview(frame, predictions, path):
     canvas.paste(image, (0, 30))
     draw = ImageDraw.Draw(canvas)
     draw.text(
-        (10, 8), "Image | road plane: radar cyan, supported green, predicted orange", fill="white"
+        (10, 8),
+        "Image | metric reference: radar cyan, supported green, predicted orange",
+        fill="white",
     )
-    for row in frame["radar"][0][frame["radar_mask"][0]].detach().cpu().tolist():
+    radar_rows = frame["radar"][0][frame["radar_mask"][0]].detach().cpu().tolist()
+    trails = {}
+    for rows in history or []:
+        for record in rows:
+            trails.setdefault(record["track_id"], []).append(record["position"])
+    points = [r[:2] for r in radar_rows if np.isfinite(r[:2]).all()]
+    points += [r["position"] for r in predictions]
+    points += [p for trail in trails.values() for p in trail]
+    limits = np.asarray(points or [[0.0, 0.0], [12.0, 24.0]])
+    low, high = limits.min(0) - 2, limits.max(0) + 2
+
+    def screen(point):
+        normalized = (np.asarray(point) - low) / (high - low)
+        return 500 + normalized[0] * 430, 330 - normalized[1] * 290
+
+    for trail in trails.values():
+        if len(trail) > 1:
+            draw.line([screen(p) for p in trail], fill="gray", width=1)
+    for row in radar_rows:
         if np.isfinite(row[:2]).all():
-            x, y = 500 + row[0] * 25, 330 - row[1] * 11
+            x, y = screen(row[:2])
             draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill="cyan")
     for record in predictions:
-        x, y = 500 + record["position"][0] * 25, 330 - record["position"][1] * 11
+        x, y = screen(record["position"])
         color = "lime" if record["direct_radar_support"] else "orange"
         draw.rectangle((x - 5, y - 5, x + 5, y + 5), outline=color, width=2)
         draw.text((x + 7, y), str(record["track_id"]), fill=color)
@@ -288,6 +314,13 @@ def evaluate(
                 )
         if name == "full" and frames:
             index = min(10, len(frames) - 1)
-            preview(frames[index][0], records[index], output / "preview.png")
+            preview(frames[index][0], records[index], output / "preview.png", records[: index + 1])
+            observed_index = min(3, len(frames) - 1)
+            preview(
+                frames[observed_index][0],
+                records[observed_index],
+                output / "observed.png",
+                records[: observed_index + 1],
+            )
     (output / "metrics.json").write_text(json.dumps(reports, indent=2))
     return reports

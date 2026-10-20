@@ -100,7 +100,15 @@ def tracking_loss(out, binder, gt):
             target[i] = float(item.get("existence", True))
     # When any object is explicitly uncertain, unassigned births cannot safely
     # be treated as negatives even if the rest of the frame is exhaustive.
-    if any(not item.get("existence_valid", True) for item in gt["targets"]):
+    if any(
+        not item.get("existence_valid", True)
+        or (
+            item.get("existence", True)
+            and item["id"] not in binder.ids
+            and not item.get("position_valid", True)
+        )
+        for item in gt["targets"]
+    ):
         known[binder.model.slots :] = False
     regression = logits.sum() * 0
     for index, item in assignment.items():

@@ -42,3 +42,15 @@ def test_strict_adapter_keeps_unknown_fields_missing(tmp_path):
     frame, gt = next(iter(read_sequence(path)))
     assert torch.isnan(frame["radar"][0, 0, 2:]).all()
     assert not gt["complete"]
+
+
+def test_false_retention_counts_each_known_departed_vehicle():
+    from trafficfuse.tracking.pipeline import metrics
+
+    labels = [dict(id=1, position=[0.0, 0.0]), dict(id=2, position=[8.0, 0.0])]
+    truth = [
+        (dict(timestamp=0.0), dict(targets=labels, complete=True)),
+        (dict(timestamp=2.0), dict(targets=[labels[1]], complete=True)),
+    ]
+    records = [[dict(track_id=11, position=[0.0, 0.0]), dict(track_id=22, position=[8.0, 0.0])]] * 2
+    assert metrics(records, truth)["false_retention_object_seconds"] == 2.0

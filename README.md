@@ -1,5 +1,54 @@
 # TrafficFuse
 
+## 新版：持久槽位雷达—视觉跟踪
+
+PyTorch 研究核心位于 `src/trafficfuse/tracking`，提供图像/目标列表编码、几何偏置交叉注意力、
+关系注意力、门控递归状态、稳定训练绑定、流式身份/退出管理、TBPTT、检查点、评估与 PNG 预览。
+真实公司目标列表尚未接入；合成实验结果与失败必须查看 [验证报告](docs/validation-report.md)。
+模型实现可运行不代表已达到真实场景精度。既有 V2X 工具保留在下方说明。
+
+环境已存在于 `trafficfuse` 容器：`/opt/venvs/torch/bin/python`，PyTorch 2.11.0+cu130。
+**不要重新安装或替换 PyTorch。** 宿主机源码映射到 `/workspace/TrafficFuse/trafficfuse`。
+以下在容器中运行（宿主机可先执行 `docker exec -it trafficfuse bash`）：
+
+```bash
+cd /workspace/TrafficFuse/trafficfuse
+export PYTHONPATH=src
+export OMP_NUM_THREADS=2
+python -m pytest -q
+# D=256 正常配置；最多 180 秒，GPU 0 的分配上限 20%
+python -m trafficfuse.tracking train --config configs/recurrent-tracker.yaml
+# 小样本快速实验使用显式 D=64
+python -m trafficfuse.tracking train --dim 64 --epochs 60 --wait 12 --device cuda:0 --max-seconds 180
+python -m trafficfuse.tracking infer --checkpoint outputs/recurrent-tracker-smoke/full.pt --wait 120 --device cuda:0 --output outputs/recurrent-tracker-infer
+python -m trafficfuse.tracking evaluate --checkpoint outputs/recurrent-tracker-smoke/full.pt --wait 120 --device cuda:0
+# 从最近完整序列边界恢复，不加载跨序列旧状态
+python -m trafficfuse.tracking train --resume outputs/recurrent-tracker-smoke/full.pt --checkpoint outputs/recurrent-tracker-smoke/resumed.pt --device cuda:0
+```
+
+`--manifest /path/sequence.json` 使用标准真实序列接口；字段和缺失掩码见
+[设计说明](docs/design.md)，数据核查与待补信息见 [上下文](docs/context.md)。
+新适配器不猜测厂商速度、坐标或矩形语义。支持无雷达与缺标定；缺标定时视觉为全局读取。
+输出 `tracks.jsonl` 包含时间戳、序列、track_id、位置、速度、存在概率和直接雷达支持，
+`metrics.json` 包含分阶段/缺失时长误差、身份切换、恢复、重复和漏检；`preview.png` 为简洁图像/道路图。
+一次完整三组受限实验：`bash scripts/run_tracking_smoke.sh`。
+
+使用实际 V2X 单帧构造代理目标列表与人工缺失序列（输出目录须尚不存在）：
+
+```bash
+python -m trafficfuse.tracking.v2x_simulation --output outputs/v2x-recurrent-sim-short --wait 8
+python -m trafficfuse.tracking.v2x_simulation --output outputs/v2x-recurrent-sim-long --wait 120
+python -m trafficfuse.tracking train --manifest outputs/v2x-recurrent-sim-short/sequence.json --checkpoint outputs/v2x-recurrent-sim-short/full.pt --dim 64 --slots 16 --births 8 --epochs 60 --device cuda:0 --max-seconds 180
+python -m trafficfuse.tracking infer --manifest outputs/v2x-recurrent-sim-long/sequence.json --checkpoint outputs/v2x-recurrent-sim-short/full.pt --device cuda:0 --output outputs/v2x-recurrent-infer
+python -m trafficfuse.tracking evaluate --manifest outputs/v2x-recurrent-sim-long/sequence.json --checkpoint outputs/v2x-recurrent-sim-short/full.pt --device cuda:0 --output outputs/v2x-recurrent-eval
+```
+
+此模拟重复真实静态图像，时间轴、连续身份、停车缺失和离场为人为设定；使用相机 X/Z
+参考平面，不假装有道路平面标定。它检验真实外观/代理目标下的数据链路与静止保持，
+不是真实连续交通序列的身份验证。训练与长序列来自同一帧，属于过拟合压力测试。
+
+## 既有 V2X-Radar-I 工具
+
 TrafficFuse 是面向本地 V2X-Radar-I 的路侧雷达—视觉研究工具。它读取 `image_2` 主相机、
 4D 雷达点迹、KITTI 扩展标签和逐帧标定，输出视觉检测、雷达聚类、目标级融合、离线指标
 以及公司目标级数据。
