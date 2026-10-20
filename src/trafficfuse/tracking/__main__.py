@@ -8,6 +8,7 @@ import torch
 import yaml
 
 from .data import read_sequence
+from .long_gap import LongGapTracker
 from .pipeline import evaluate, load_checkpoint, preview, train
 from .runtime import StreamingTracker
 from .synthetic import sequence
@@ -33,6 +34,9 @@ def main():
     parser.add_argument("--resume")
     parser.add_argument("--no-relations", action="store_true")
     parser.add_argument("--no-relation-checkpoint")
+    parser.add_argument("--mode", choices=["network", "long-gap"], default="network")
+    parser.add_argument("--retention-seconds", type=float, default=180.0)
+    parser.add_argument("--birth-positive-weight", type=float, default=8.0)
     args = parser.parse_args()
     if args.config:
         config = yaml.safe_load(Path(args.config).read_text())
@@ -59,6 +63,7 @@ def main():
             max_seconds=args.max_seconds,
             slots=args.slots,
             births=args.births,
+            birth_positive_weight=args.birth_positive_weight,
         )
     else:
         model, _ = load_checkpoint(args.checkpoint, args.device)
@@ -68,9 +73,21 @@ def main():
                 if args.no_relation_checkpoint
                 else None
             )
-            result = evaluate(model, args.wait, args.output, ablation, args.manifest)
+            result = evaluate(
+                model,
+                args.wait,
+                args.output,
+                ablation,
+                args.manifest,
+                args.mode,
+                args.retention_seconds,
+            )
         else:
-            tracker = StreamingTracker(model)
+            tracker = (
+                LongGapTracker(model, retention_seconds=args.retention_seconds)
+                if args.mode == "long-gap"
+                else StreamingTracker(model)
+            )
             source = (
                 read_sequence(args.manifest, args.device)
                 if args.manifest
@@ -95,7 +112,11 @@ def main():
                     if count == 10:
                         preview(frame, records, output / "preview.png")
                     count += 1
-            result = dict(frames=count, output=str(output))
+            if args.mode == "long-gap":
+                (output / "retention-events.json").write_text(
+                    json.dumps(list(tracker.events), indent=2)
+                )
+            result = dict(frames=count, output=str(output), mode=args.mode)
     print(json.dumps(result, indent=2))
 
 

@@ -84,7 +84,7 @@ class TrainingBinder:
         self.ids = ids
 
 
-def tracking_loss(out, binder, gt):
+def tracking_loss(out, binder, gt, birth_positive_weight=8.0):
     assignment = binder.assignments(out, gt)
     logits = out["logits"][0]
     target = torch.zeros_like(logits)
@@ -121,8 +121,12 @@ def tracking_loss(out, binder, gt):
             regression = regression + 0.5 * F.smooth_l1_loss(
                 out["velocity"][0, index], logits.new_tensor(item["velocity"])
             )
+    weights = torch.ones_like(logits)
+    weights[binder.model.slots :] = torch.where(
+        target[binder.model.slots :] > 0, birth_positive_weight, 1.0
+    )
     classification = (
-        F.binary_cross_entropy_with_logits(logits[known], target[known])
+        F.binary_cross_entropy_with_logits(logits[known], target[known], weight=weights[known])
         if known.any()
         else logits.sum() * 0
     )

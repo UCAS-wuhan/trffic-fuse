@@ -1,5 +1,10 @@
 # 递归雷达—视觉融合实现
 
+详细逐层结构、形状、JSONL和输出字段见 [network-and-io.md](network-and-io.md)。
+新增可选长时保护策略见 [internal-network-guide.md](internal-network-guide.md)，实际验证见
+[long-gap-validation.md](long-gap-validation.md)。以下为原始纯网络设计；保护模式使用额外的明确生命周期策略，
+其成功不能解释为原网络已学会两分钟缺失。
+
 实现：`src/trafficfuse/tracking`。这是首版可执行研究基线；实际实验结论见 validation-report.md。
 
 ## 数据流与接口

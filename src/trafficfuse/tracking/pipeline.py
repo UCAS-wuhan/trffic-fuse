@@ -10,6 +10,7 @@ from PIL import Image, ImageDraw
 from scipy.optimize import linear_sum_assignment
 
 from .data import read_sequence
+from .long_gap import LongGapTracker
 from .model import FusionTracker
 from .runtime import StreamingTracker, TrainingBinder, tracking_loss
 from .synthetic import sequence
@@ -36,6 +37,7 @@ def train(
     lr=0.001,
     slots=8,
     births=4,
+    birth_positive_weight=8.0,
 ):
     if epochs < 1 or chunk < 1 or max_seconds <= 0:
         raise ValueError("positive epochs, chunk and time budget required")
@@ -73,7 +75,7 @@ def train(
         accumulated = 0
         for frame, gt in frames:
             out = model(frame, binder.state)
-            loss = tracking_loss(out, binder, gt)
+            loss = tracking_loss(out, binder, gt, birth_positive_weight=birth_positive_weight)
             # Balance events against many static frames, never discard static supervision.
             weight = 0.25 if gt.get("phase") == "hidden" else 1.0
             chunk_loss = weight * loss if chunk_loss is None else chunk_loss + weight * loss
@@ -100,6 +102,7 @@ def train(
             wait=wait,
             seed=7,
             manifest=str(manifest) if manifest else None,
+            birth_positive_weight=birth_positive_weight,
         )
         temporary = path.with_suffix(".tmp")
         torch.save(payload, temporary)
@@ -274,7 +277,13 @@ def preview(frame, predictions, path, history=None):
 
 
 def evaluate(
-    model, wait=120, output="outputs/tracking-eval", no_relation_model=None, manifest=None
+    model,
+    wait=120,
+    output="outputs/tracking-eval",
+    no_relation_model=None,
+    manifest=None,
+    mode="network",
+    retention_seconds=180.0,
 ):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -283,7 +292,13 @@ def evaluate(
         list(read_sequence(manifest, device)) if manifest else sequence(wait=wait, device=device)
     )
     reports = {}
-    modes = [("full", StreamingTracker(model)), ("hold_last", HoldLast())]
+    primary = "long_gap" if mode == "long-gap" else "full"
+    primary_tracker = (
+        LongGapTracker(model, retention_seconds=retention_seconds)
+        if mode == "long-gap"
+        else StreamingTracker(model)
+    )
+    modes = [(primary, primary_tracker), ("hold_last", HoldLast())]
     if no_relation_model is not None:
         modes.append(("no_relation", StreamingTracker(no_relation_model)))
     for name, tracker in modes:
@@ -300,7 +315,9 @@ def evaluate(
             torch.cuda.max_memory_allocated(device) if device.type == "cuda" else None
         )
         reports[name] = report
-        with (output / ("tracks.jsonl" if name == "full" else f"{name}.jsonl")).open("w") as stream:
+        with (output / ("tracks.jsonl" if name == primary else f"{name}.jsonl")).open(
+            "w"
+        ) as stream:
             for (frame, _), rows in zip(frames, records, strict=True):
                 stream.write(
                     json.dumps(
@@ -312,7 +329,7 @@ def evaluate(
                     )
                     + "\n"
                 )
-        if name == "full" and frames:
+        if name == primary and frames:
             index = min(10, len(frames) - 1)
             preview(frames[index][0], records[index], output / "preview.png", records[: index + 1])
             observed_index = min(3, len(frames) - 1)

@@ -7,6 +7,24 @@ PyTorch 研究核心位于 `src/trafficfuse/tracking`，提供图像/目标列�
 真实公司目标列表尚未接入；合成实验结果与失败必须查看 [验证报告](docs/validation-report.md)。
 模型实现可运行不代表已达到真实场景精度。既有 V2X 工具保留在下方说明。
 
+### 公司内网迁移与长时间消失
+
+完整文档：[内网迁移与使用](docs/internal-network-guide.md)、
+[网络结构与输入输出](docs/network-and-io.md)、[新增长时验证报告](docs/long-gap-validation.md)。
+纯网络目前**未通过**两分钟身份恢复验收。新增可选 `--mode long-gap`：确认停车后保护旧状态，
+重现优先关联历史身份；这是显式混合策略，不是宣称网络已学会长期遮挡。
+合成两分钟验证恢复2/2、无ID切换或重复；真实公司场景、视觉单独恢复和完全无观测离场仍未解决。
+源码迁移包在提交后用 `bash scripts/package_internal.sh` 生成；权重与数据另行迁移，不进入Git。
+
+```bash
+export PYTHONPATH=src
+python -m trafficfuse.tracking infer --checkpoint outputs/recurrent-tracker-smoke/stage2.pt \
+  --mode long-gap --retention-seconds 180 --wait 120 --device cuda:0 \
+  --output outputs/long-gap-inference
+```
+
+迁移后没有该权重时，先按内网手册的受限训练命令生成自己的checkpoint。
+
 环境已存在于 `trafficfuse` 容器：`/opt/venvs/torch/bin/python`，PyTorch 2.11.0+cu130。
 **不要重新安装或替换 PyTorch。** 宿主机源码映射到 `/workspace/TrafficFuse/trafficfuse`。
 以下在容器中运行（宿主机可先执行 `docker exec -it trafficfuse bash`）：

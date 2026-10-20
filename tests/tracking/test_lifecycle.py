@@ -66,3 +66,16 @@ def test_explicit_exit_in_incomplete_annotation_is_supervised():
     out = model(frame, binder.state)
     gt = dict(targets=[dict(id="known", existence=False)], complete=False)
     assert tracking_loss(out, binder, gt).item() > 0
+
+
+def test_birth_positive_weight_strengthens_rare_birth_supervision():
+    model = FusionTracker(dim=16, slots=4, births=3)
+    binder = TrainingBinder(model)
+    f, gt = sequence(wait=1)[0]
+    out = model(f, binder.state)
+    out["logits"] = torch.zeros_like(out["logits"], requires_grad=True)
+    assigned = binder.assignments(out, gt)
+    tracking_loss(out, binder, gt, birth_positive_weight=8.0).backward()
+    positive = next(iter(assigned))
+    negative = next(i for i in range(4, 7) if i not in assigned)
+    assert abs(out["logits"].grad[0, positive]) >= 7.9 * abs(out["logits"].grad[0, negative])
