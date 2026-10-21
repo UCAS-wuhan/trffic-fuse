@@ -1,0 +1,8 @@
+{
+  "url": "https://github.com/facebookresearch/detr",
+  "commit": "29901c51d7fe8712168b8d0d64351170bc0f83e0",
+  "branch": "dert",
+  "paper": "https://arxiv.org/abs/2005.12872",
+  "dataset_root": "/data/datasets/COCO",
+  "baseline": "DETR ResNet-50 detection"
+}
