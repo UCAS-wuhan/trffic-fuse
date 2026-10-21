@@ -1,3 +1,5 @@
+> 本地复现入口：[中文原理与代码精读](docs/DETR原理与代码精读.md) · [运行说明](docs/复现操作说明.md) · [实测结果](docs/复现结果.md)。官方 R50 在 COCO val2017 5000 张图片上实测 AP **42.015**；另完成 16 张训练图片的训练闭环验证。下方保留官方 README。
+
 **DE⫶TR**: End-to-End Object Detection with Transformers
 ========
 

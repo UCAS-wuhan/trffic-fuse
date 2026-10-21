@@ -1,0 +1,16 @@
+{
+  "archives": [
+    {
+      "file": "val2017.zip",
+      "bytes": 815585330,
+      "sha256": "4f7e2ccb2866ec5041993c9cf2a952bbed69647b115d0f74da7ce8f4bef82f05"
+    },
+    {
+      "file": "annotations_trainval2017.zip",
+      "bytes": 252907541,
+      "sha256": "113a836d90195ee1f884e704da6304dfaaecff1f023f49b6ca93c4aaae470268"
+    }
+  ],
+  "val_images": 5000,
+  "val_annotations": 36781
+}

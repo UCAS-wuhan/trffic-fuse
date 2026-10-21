@@ -1,0 +1,6 @@
+Looking in indexes: https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple
+Requirement already satisfied: numpy==2.2.6 in ./.venv/lib/python3.10/site-packages (2.2.6)
+Requirement already satisfied: pycocotools==2.0.11 in ./.venv/lib/python3.10/site-packages (2.0.11)
+2.11.0+cu130 0.26.0+cu130
+Verified existing asset: /data/projects/TrafficFuse/dert/checkpoints/detr-r50-e632da11.pth
+Verified existing asset: /data/projects/TrafficFuse/dert/checkpoints/torch/hub/checkpoints/resnet50-0676ba61.pth

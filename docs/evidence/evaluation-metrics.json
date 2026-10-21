@@ -1,0 +1,32 @@
+{
+  "class_error": 22.054514096069337,
+  "loss": 1.198002676141262,
+  "loss_ce": 0.49054596205251294,
+  "loss_bbox": 0.22469529138207436,
+  "loss_giou": 0.4827614213630557,
+  "loss_ce_unscaled": 0.49054596205251294,
+  "class_error_unscaled": 22.054514096069337,
+  "loss_bbox_unscaled": 0.04493905826117844,
+  "loss_giou_unscaled": 0.24138071068152786,
+  "cardinality_error_unscaled": 5.0278,
+  "coco_eval_bbox": [
+    0.4201510738343786,
+    0.6237867484848797,
+    0.4421899115654428,
+    0.20485845541688813,
+    0.45837799819325237,
+    0.6105772865241835,
+    0.33323673075668936,
+    0.5325802752381014,
+    0.5741614652762042,
+    0.31118902950166816,
+    0.6285877346070374,
+    0.8051330749485698
+  ],
+  "requested": 5000,
+  "successful": 5000,
+  "failed": 0,
+  "elapsed_seconds_including_coco_evaluation": 85.80639609403443,
+  "peak_allocated_bytes": 1194256896,
+  "note": "Elapsed includes data loading, losses, prediction serialization and COCO metrics; not inference-only latency."
+}

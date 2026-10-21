@@ -1,0 +1,27 @@
+{
+  "upstream_commit": "29901c51d7fe8712168b8d0d64351170bc0f83e0",
+  "unchanged_files": [
+    "models/segmentation.py",
+    "models/position_encoding.py",
+    "models/backbone.py",
+    "models/matcher.py",
+    "models/detr.py",
+    "models/transformer.py",
+    "models/__init__.py",
+    "datasets/coco_panoptic.py",
+    "datasets/coco_eval.py",
+    "datasets/coco.py",
+    "datasets/transforms.py",
+    "datasets/panoptic_eval.py",
+    "datasets/__init__.py",
+    "util/misc.py",
+    "util/box_ops.py",
+    "util/plot_utils.py",
+    "util/__init__.py",
+    "main.py",
+    "engine.py",
+    "hubconf.py",
+    "test_all.py"
+  ],
+  "result": "byte-identical"
+}

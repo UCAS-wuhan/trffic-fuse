@@ -1,0 +1,121 @@
+{
+  "image_id": 139,
+  "input": [
+    1,
+    3,
+    800,
+    1201
+  ],
+  "padding_mask": [
+    1,
+    800,
+    1201
+  ],
+  "ground_truth_objects": 20,
+  "backbone_feature": [
+    1,
+    2048,
+    25,
+    38
+  ],
+  "projected_feature": [
+    1,
+    256,
+    25,
+    38
+  ],
+  "decoder_all_layers": [
+    6,
+    1,
+    100,
+    256
+  ],
+  "encoder_memory_spatial": [
+    1,
+    256,
+    25,
+    38
+  ],
+  "pred_logits": [
+    1,
+    100,
+    92
+  ],
+  "pred_boxes": [
+    1,
+    100,
+    4
+  ],
+  "matched_query_ids": [
+    1,
+    7,
+    10,
+    23,
+    25,
+    28,
+    33,
+    34,
+    36,
+    43,
+    60,
+    67,
+    71,
+    81,
+    82,
+    86,
+    95,
+    97,
+    98,
+    99
+  ],
+  "matched_target_indices": [
+    15,
+    17,
+    5,
+    14,
+    16,
+    18,
+    9,
+    2,
+    10,
+    4,
+    0,
+    1,
+    19,
+    6,
+    12,
+    11,
+    3,
+    13,
+    7,
+    8
+  ],
+  "unmatched_queries": 80,
+  "loss_terms": {
+    "loss_ce": 0.7206292748451233,
+    "class_error": 25.0,
+    "loss_bbox": 0.05834664776921272,
+    "loss_giou": 0.42906197905540466,
+    "cardinality_error": 7.0,
+    "loss_ce_0": 0.9799731969833374,
+    "loss_bbox_0": 0.06042356416583061,
+    "loss_giou_0": 0.42309877276420593,
+    "cardinality_error_0": 34.0,
+    "loss_ce_1": 0.8195175528526306,
+    "loss_bbox_1": 0.05900461599230766,
+    "loss_giou_1": 0.43252667784690857,
+    "cardinality_error_1": 20.0,
+    "loss_ce_2": 0.6495599746704102,
+    "loss_bbox_2": 0.057610850781202316,
+    "loss_giou_2": 0.42380496859550476,
+    "cardinality_error_2": 11.0,
+    "loss_ce_3": 0.7464990019798279,
+    "loss_bbox_3": 0.046842459589242935,
+    "loss_giou_3": 0.4576326012611389,
+    "cardinality_error_3": 8.0,
+    "loss_ce_4": 0.7719970941543579,
+    "loss_bbox_4": 0.04714670404791832,
+    "loss_giou_4": 0.45811501145362854,
+    "cardinality_error_4": 7.0
+  }
+}

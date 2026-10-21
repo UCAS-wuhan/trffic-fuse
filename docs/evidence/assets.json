@@ -1,0 +1,22 @@
+[
+  {
+    "path": "checkpoints/detr-r50-e632da11.pth",
+    "bytes": 166618694,
+    "sha256": "e632da11ec76ae67bac2f8579fbed3724e08dead7d200ca13e019b197784eadc"
+  },
+  {
+    "path": "checkpoints/torch/hub/checkpoints/resnet50-0676ba61.pth",
+    "bytes": 102530333,
+    "sha256": "0676ba61b6795bbe1773cffd859882e5e297624d384b6993f7c9e683e722fb8a"
+  },
+  {
+    "path": "docs/papers/detr-2005.12872.pdf",
+    "bytes": 7634041,
+    "sha256": "d4b846bd44896e1d21527f48eddc422c263c9a4f8a3fa4be249750956882698d"
+  },
+  {
+    "path": "outputs/train-smoke/checkpoint.pth",
+    "bytes": 497316415,
+    "sha256": "c9acd4c5e97445e7cb3b2b1fa36f667d666e2c3dcd17235e9765c784211bbddd"
+  }
+]
