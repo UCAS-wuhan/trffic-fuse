@@ -1,5 +1,7 @@
 # tools/get_latest_run.py
-import json, os, sys
+import json
+import os
+import sys
 
 def main():
     if len(sys.argv) != 2:

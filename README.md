@@ -34,6 +34,26 @@ FastTracker is a general-purpose multi-object tracking framework designed for co
 |:-----------------:|:-------:|
 |[![dataset](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Dataset-blue)](https://huggingface.co/datasets/Hamidreza-Hashemp/FastTracker-Benchmark)|[![arXiv](https://img.shields.io/badge/arXiv-2508.14370-blue)](https://arxiv.org/abs/2508.14370)
 
+## 本仓库的本机学习复现
+
+本分支增加了隔离的 `uv` 环境、FastTrack-Benchmark 九类 COCO/MOT 转换、YOLOX-S 单卡训练、三种公开跟踪器模式，以及统一的 TrackEval 消融评测。完整的数据协议、命令、结果和限制见 [`docs/reproduction-report.md`](docs/reproduction-report.md)。
+
+核心入口：
+
+```bash
+# 数据转换
+scripts/fasttracker_container.sh .venv/bin/python tools/prepare_fasttrack.py \
+  --source /datasets/FastTracker-Benchmark/train --output data/fasttrack
+
+# YOLOX-S 训练
+FASTTRACKER_CKPT=data/pretrained/yolox_s.pth scripts/train_fasttrack.sh
+
+# ByteTrack / FastTracker / class-aware FastTracker / GSI 消融与 TrackEval
+scripts/run_fasttrack_ablations.sh YOLOX_outputs/yolox_s/best_ckpt.pth.tar
+```
+
+`data/` 下的生成数据、全部 `.pth`/`.pth.tar` 权重、`YOLOX_outputs/` 和 `outputs/` 都被 Git 忽略，不会提交模型文件。
+
 
 
 

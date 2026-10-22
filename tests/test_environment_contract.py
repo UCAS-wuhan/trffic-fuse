@@ -40,6 +40,7 @@ def test_generated_artifacts_are_ignored() -> None:
         ".container-home/cache/runtime",
         ".venv/bin/python",
         "data/fasttrack/manifest.json",
+        "data/pretrained/yolox_s.pth",
         "YOLOX_outputs/fasttrack/best_ckpt.pth.tar",
         "outputs/fasttrack/metrics.json",
     ]
@@ -58,7 +59,7 @@ def test_generated_artifacts_are_ignored() -> None:
 
 def test_project_python_uses_local_prefix_and_gpu_torch() -> None:
     code = """
-import json, pathlib, sys, torch, yolox._C
+import json, pathlib, sklearn, sys, torch, yolox._C
 print(json.dumps({
     'executable': sys.executable,
     'prefix': sys.prefix,
@@ -66,6 +67,7 @@ print(json.dumps({
     'cuda': torch.cuda.is_available(),
     'device': torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
     'extension': pathlib.Path(yolox._C.__file__).suffix == '.so',
+    'sklearn': sklearn.__version__,
 }))
 """
     result = subprocess.run(
@@ -89,3 +91,4 @@ print(json.dumps({
     assert environment["cuda"] is True
     assert environment["device"] == "NVIDIA GeForce RTX 5090"
     assert environment["extension"] is True
+    assert environment["sklearn"] == "1.5.2"
