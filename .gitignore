@@ -1,1 +1,19 @@
 .DS_Store
+
+# Project-local Python environment and caches
+.venv/
+.uv-cache/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+
+# Generated datasets, checkpoints, and experiment evidence
+data/fasttrack/
+YOLOX_outputs/
+outputs/
+pretrained/
+
+# Native extension built for the active Python/PyTorch environment
+yolox/_C*.so
