@@ -12,9 +12,12 @@ build/
 
 # Generated datasets, checkpoints, and experiment evidence
 data/fasttrack/
+data/pretrained/
 YOLOX_outputs/
 outputs/
 pretrained/
+*.pth
+*.pth.tar
 
 # Native extension built for the active Python/PyTorch environment
 yolox/_C*.so
