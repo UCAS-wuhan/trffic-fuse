@@ -37,6 +37,7 @@ def test_container_runner_exposes_gpu_project_and_read_only_inputs() -> None:
 
 def test_generated_artifacts_are_ignored() -> None:
     generated = [
+        ".container-home/cache/runtime",
         ".venv/bin/python",
         "data/fasttrack/manifest.json",
         "YOLOX_outputs/fasttrack/best_ckpt.pth.tar",

@@ -2,6 +2,7 @@
 
 # Project-local Python environment and caches
 .venv/
+.container-home/
 .uv-cache/
 .pytest_cache/
 __pycache__/
