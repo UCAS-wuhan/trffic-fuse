@@ -1,0 +1,12 @@
+{
+  "track_thresh": 0.6,
+  "track_buffer": 30,
+  "match_thresh": 0.9,
+  "min_box_area": 100,
+  "reset_velocity_offset_occ": 5,
+  "reset_pos_offset_occ": 3,
+  "enlarge_bbox_occ": 1.2,
+  "dampen_motion_occ": 0.85,
+  "active_occ_to_lost_thresh": 15,
+  "init_iou_suppress": 0.8
+}
