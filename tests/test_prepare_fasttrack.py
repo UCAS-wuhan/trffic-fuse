@@ -46,6 +46,7 @@ def test_prepare_dataset_maps_nine_classes_and_excludes_non_paper_labels(tmp_pat
     manifest = prepare_dataset(source, tmp_path / "prepared")
     train = _read_json(tmp_path / "prepared" / "annotations" / "train.json")
 
+    assert train["info"]["description"] == "FastTrack-Benchmark temporal training split"
     assert [category["name"] for category in train["categories"]] == [
         "person",
         "bike",
@@ -73,6 +74,7 @@ def test_prepare_dataset_uses_temporal_split_and_remaps_validation_frames(tmp_pa
     val = _read_json(tmp_path / "prepared" / "annotations" / "val.json")
     mot_rows = (tmp_path / "prepared" / "val_gt" / "sequence" / "gt" / "gt.txt").read_text().splitlines()
 
+    assert val["info"]["description"] == "FastTrack-Benchmark temporal validation split"
     assert [image["frame_id"] for image in train["images"]] == list(range(1, 9))
     assert [image["frame_id"] for image in val["images"]] == [1, 2]
     assert [image["file_name"] for image in val["images"]] == [

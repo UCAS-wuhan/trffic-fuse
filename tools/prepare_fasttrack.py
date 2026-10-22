@@ -120,8 +120,14 @@ def _categories() -> list[dict[str, int | str]]:
     ]
 
 
-def _new_coco() -> dict:
-    return {"images": [], "annotations": [], "videos": [], "categories": _categories()}
+def _new_coco(split: str) -> dict:
+    return {
+        "info": {"description": f"FastTrack-Benchmark temporal {split} split"},
+        "images": [],
+        "annotations": [],
+        "videos": [],
+        "categories": _categories(),
+    }
 
 
 def _write_json(path: Path, value: object) -> None:
@@ -176,8 +182,8 @@ def prepare_dataset(source: Path, output: Path, train_ratio: float = 0.8) -> Man
         raise ValueError(f"no MOT sequences found under {source}")
 
     output.mkdir(parents=True, exist_ok=True)
-    train = _new_coco()
-    val = _new_coco()
+    train = _new_coco("training")
+    val = _new_coco("validation")
     sequence_manifests: list[SequenceManifest] = []
     excluded_rows = {name: 0 for name in EXCLUDED_CLASSES.values()}
     image_id = 1
