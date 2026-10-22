@@ -1,6 +1,12 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
-"""
-Transforms and data augmentation for both image + bbox.
+"""同时变换图片与标注的检测数据增强。
+
+分类任务只变换图片即可；检测任务若裁剪/翻转/缩放图片，却忘记同步变换框，
+监督就会完全错误。因此这里每个函数都接收并返回 ``(image, target)``。
+
+进入本文件时 boxes 通常为像素 xyxy；只有最后的 :class:`Normalize` 才将其
+转换为归一化 cxcywh，供 DETR 的 matcher 和 criterion 使用。
+这些操作属于通用目标检测基础，不是 DETR 独有创新。
 """
 import random
 
@@ -14,6 +20,7 @@ from util.misc import interpolate
 
 
 def crop(image, target, region):
+    """按 ``(top,left,height,width)`` 裁图、平移/截断框并删除空目标。"""
     cropped_image = F.crop(image, *region)
 
     target = target.copy()
@@ -27,6 +34,7 @@ def crop(image, target, region):
     if "boxes" in target:
         boxes = target["boxes"]
         max_size = torch.as_tensor([w, h], dtype=torch.float32)
+        # 新坐标系原点位于裁剪区域左上角，因此 x 减 left=j，y 减 top=i。
         cropped_boxes = boxes - torch.as_tensor([j, i, j, i])
         cropped_boxes = torch.min(cropped_boxes.reshape(-1, 2, 2), max_size)
         cropped_boxes = cropped_boxes.clamp(min=0)
@@ -57,6 +65,7 @@ def crop(image, target, region):
 
 
 def hflip(image, target):
+    """水平翻转；框的 x0/x1 变为 ``W-x1``/``W-x0``。"""
     flipped_image = F.hflip(image)
 
     w, h = image.size
@@ -74,6 +83,12 @@ def hflip(image, target):
 
 
 def resize(image, target, size, max_size=None):
+    """保持宽高比缩放图片，并同比例缩放框、面积和 mask。
+
+    标量 size 指“短边目标长度”，max_size 限制长边；这正是 DETR 的
+    800/1333 验证尺寸规则。PIL size 是 (W,H)，F.resize 参数是 (H,W)，
+    因而代码中会出现顺序转换。
+    """
     # size can be min_size (scalar) or (w, h) tuple
 
     def get_size_with_aspect_ratio(image_size, size, max_size=None):
@@ -226,6 +241,7 @@ class RandomSelect(object):
 
 
 class ToTensor(object):
+    """PIL 图片转为 [3,H,W] float Tensor，像素范围从 0..255 变为 0..1。"""
     def __call__(self, img, target):
         return F.to_tensor(img), target
 
@@ -240,11 +256,13 @@ class RandomErasing(object):
 
 
 class Normalize(object):
+    """标准化图像，并完成标注框进入模型前的最后一次格式转换。"""
     def __init__(self, mean, std):
         self.mean = mean
         self.std = std
 
     def __call__(self, image, target=None):
+        # ResNet 使用 ImageNet 预训练权重，因此输入必须采用相同 mean/std。
         image = F.normalize(image, mean=self.mean, std=self.std)
         if target is None:
             return image, None
@@ -252,6 +270,8 @@ class Normalize(object):
         h, w = image.shape[-2:]
         if "boxes" in target:
             boxes = target["boxes"]
+            # [x0,y0,x1,y1] 像素坐标 -> [cx,cy,w,h] -> 除以当前增强后 W/H。
+            # 最终每个值大致位于 [0,1]，不同分辨率图片可使用同一回归尺度。
             boxes = box_xyxy_to_cxcywh(boxes)
             boxes = boxes / torch.tensor([w, h, w, h], dtype=torch.float32)
             target["boxes"] = boxes
@@ -259,6 +279,7 @@ class Normalize(object):
 
 
 class Compose(object):
+    """按列表顺序串联增强；每一步都同时传递 image 与 target。"""
     def __init__(self, transforms):
         self.transforms = transforms
 

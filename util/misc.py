@@ -1,8 +1,9 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
-"""
-Misc functions, including distributed helpers.
+"""日志、分布式训练、变长图片 batch 等通用辅助工具。
 
-Mostly copy-paste from torchvision references.
+本文件大多来自 torchvision detection references，不是 DETR 算法创新。学习
+主模型时先重点看 :func:`collate_fn`、:class:`NestedTensor` 和
+:func:`nested_tensor_from_tensor_list`；其余日志/DDP 代码可后读。
 """
 import os
 import subprocess
@@ -267,6 +268,12 @@ def get_sha():
 
 
 def collate_fn(batch):
+    """把 Dataset 返回的若干 ``(image,target)`` 组成一个 batch。
+
+    ``zip(*batch)`` 把图片与 target 分开。图片尺寸不同，不能直接 torch.stack，
+    所以转成带 padding mask 的 NestedTensor；target 保持长度 B 的 tuple，避免
+    强行堆叠每张图不同数量的 [Ni,4] 框。
+    """
     batch = list(zip(*batch))
     batch[0] = nested_tensor_from_tensor_list(batch[0])
     return tuple(batch)
@@ -282,6 +289,11 @@ def _max_by_axis(the_list):
 
 
 class NestedTensor(object):
+    """DETR 官方自定义的“批量张量 + 无效区域 mask”小容器。
+
+    它不是现代 PyTorch NestedTensor API。``tensors``=[B,C,Hmax,Wmax]；
+    ``mask``=[B,Hmax,Wmax]，False 是真实图片，True 是右侧/底部补零区域。
+    """
     def __init__(self, tensors, mask: Optional[Tensor]):
         self.tensors = tensors
         self.mask = mask
@@ -305,6 +317,11 @@ class NestedTensor(object):
 
 
 def nested_tensor_from_tensor_list(tensor_list: List[Tensor]):
+    """将不同 H/W 的 [3,H,W] 图片补零到 batch 最大尺寸。
+
+    例如 [3,600,800] 与 [3,800,1000] 组成 [2,3,800,1000]；第一张图片
+    多出的 200 行和 200 列对应 mask=True，Transformer 会忽略这些 token。
+    """
     # TODO make this more general
     if tensor_list[0].ndim == 3:
         if torchvision._is_tracing():
@@ -319,6 +336,7 @@ def nested_tensor_from_tensor_list(tensor_list: List[Tensor]):
         b, c, h, w = batch_shape
         dtype = tensor_list[0].dtype
         device = tensor_list[0].device
+        # 图像 padding 填 0；mask 先全设为无效，再把真实图像区域改为 False。
         tensor = torch.zeros(batch_shape, dtype=dtype, device=device)
         mask = torch.ones((b, h, w), dtype=torch.bool, device=device)
         for img, pad_img, m in zip(tensor_list, tensor, mask):
@@ -405,6 +423,7 @@ def save_on_master(*args, **kwargs):
 
 
 def init_distributed_mode(args):
+    """读取 torchrun/Slurm 环境变量并初始化多 GPU 通信（通用 DDP 基础）。"""
     if 'RANK' in os.environ and 'WORLD_SIZE' in os.environ:
         args.rank = int(os.environ["RANK"])
         args.world_size = int(os.environ['WORLD_SIZE'])

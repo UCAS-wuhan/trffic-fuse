@@ -1,11 +1,12 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
-"""
-DETR Transformer class.
+"""DETR 的 encoder-decoder Transformer。
 
-Copy-paste from torch.nn.Transformer with modifications:
-    * positional encodings are passed in MHattention
-    * extra LN at the end of encoder is removed
-    * decoder returns a stack of activations from all decoding layers
+主体来自 PyTorch ``nn.Transformer``，而其理论基础来自《Attention Is All You
+Need》。DETR 针对检测做了三项关键适配：显式传入二维图像位置编码；decoder
+使用固定数量的可学习 object queries；返回每一层 decoder 表示以施加辅助损失。
+
+形状约定很重要：CNN 习惯 [B,C,H,W]，旧版 ``nn.MultiheadAttention`` 使用
+[序列长度,B,C]。本文件入口先把空间 H×W 展平成长度 L=H*W 的序列。
 """
 import copy
 from typing import Optional, List
@@ -16,6 +17,7 @@ from torch import nn, Tensor
 
 
 class Transformer(nn.Module):
+    """由 6 层 encoder 和 6 层 decoder 组成的默认 DETR Transformer。"""
 
     def __init__(self, d_model=512, nhead=8, num_encoder_layers=6,
                  num_decoder_layers=6, dim_feedforward=2048, dropout=0.1,
@@ -40,18 +42,28 @@ class Transformer(nn.Module):
         self.nhead = nhead
 
     def _reset_parameters(self):
+        # Xavier 初始化是深层线性网络的通用初始化方法，不是 DETR 独有设计。
         for p in self.parameters():
             if p.dim() > 1:
                 nn.init.xavier_uniform_(p)
 
     def forward(self, src, mask, query_embed, pos_embed):
-        # flatten NxCxHxW to HWxNxC
+        """执行完整 Transformer 前向。
+
+        【输入】src/pos=[B,C,H,W]，mask=[B,H,W]，query_embed=[Q,C]。
+        【中间】展平后 src/pos=[L,B,C]，mask=[B,L]，query=[Q,B,C]。
+        【输出】hs=[decoder层数,B,Q,C]；memory 恢复为 [B,C,H,W]。
+        """
+        # flatten BxCxHxW to (H*W)xBxC
         bs, c, h, w = src.shape
         src = src.flatten(2).permute(2, 0, 1)
         pos_embed = pos_embed.flatten(2).permute(2, 0, 1)
+        # 同一组 Q=100 个可学习 query 在 batch 中每张图片上复用。
         query_embed = query_embed.unsqueeze(1).repeat(1, bs, 1)
         mask = mask.flatten(1)
 
+        # decoder 的“内容”初始为 0；query_embed 作为 query_pos 区分 100 个槽位。
+        # object query 不是固定框、类别或图像裁剪块，而是可学习的检索提示。
         tgt = torch.zeros_like(query_embed)
         memory = self.encoder(src, src_key_padding_mask=mask, pos=pos_embed)
         hs = self.decoder(tgt, memory, memory_key_padding_mask=mask,
@@ -60,6 +72,7 @@ class Transformer(nn.Module):
 
 
 class TransformerEncoder(nn.Module):
+    """逐层更新所有图像 token，使每个位置融合全局图像上下文。"""
 
     def __init__(self, encoder_layer, num_layers, norm=None):
         super().__init__()
@@ -84,6 +97,7 @@ class TransformerEncoder(nn.Module):
 
 
 class TransformerDecoder(nn.Module):
+    """让 object queries 彼此交互，并从 encoder memory 读取目标信息。"""
 
     def __init__(self, decoder_layer, num_layers, norm=None, return_intermediate=False):
         super().__init__()
@@ -109,6 +123,7 @@ class TransformerDecoder(nn.Module):
                            tgt_key_padding_mask=tgt_key_padding_mask,
                            memory_key_padding_mask=memory_key_padding_mask,
                            pos=pos, query_pos=query_pos)
+            # 中间层结果用于 auxiliary loss，缓解深层 decoder 的优化困难。
             if self.return_intermediate:
                 intermediate.append(self.norm(output))
 
@@ -129,6 +144,8 @@ class TransformerEncoderLayer(nn.Module):
     def __init__(self, d_model, nhead, dim_feedforward=2048, dropout=0.1,
                  activation="relu", normalize_before=False):
         super().__init__()
+        # 【基础知识】多头自注意力让每个图像 token 查看所有图像 token；FFN
+        # 则对每个位置独立做 256 -> 2048 -> 256 的非线性变换。
         self.self_attn = nn.MultiheadAttention(d_model, nhead, dropout=dropout)
         # Implementation of Feedforward model
         self.linear1 = nn.Linear(d_model, dim_feedforward)
@@ -151,9 +168,12 @@ class TransformerEncoderLayer(nn.Module):
                      src_mask: Optional[Tensor] = None,
                      src_key_padding_mask: Optional[Tensor] = None,
                      pos: Optional[Tensor] = None):
+        # q/k 加位置编码来判断“从哪里查询/匹配”，value 保留视觉内容本身。
         q = k = self.with_pos_embed(src, pos)
         src2 = self.self_attn(q, k, value=src, attn_mask=src_mask,
                               key_padding_mask=src_key_padding_mask)[0]
+        # 残差连接和 LayerNorm 是标准 Transformer 结构。默认 pre_norm=False，
+        # 因此官方 R50 权重走 forward_post 路径。
         src = src + self.dropout1(src2)
         src = self.norm1(src)
         src2 = self.linear2(self.dropout(self.activation(self.linear1(src))))
@@ -189,6 +209,7 @@ class TransformerDecoderLayer(nn.Module):
     def __init__(self, d_model, nhead, dim_feedforward=2048, dropout=0.1,
                  activation="relu", normalize_before=False):
         super().__init__()
+        # 第一层注意力发生在 query 之间；第二层是 query 对图像 memory 的交叉注意力。
         self.self_attn = nn.MultiheadAttention(d_model, nhead, dropout=dropout)
         self.multihead_attn = nn.MultiheadAttention(d_model, nhead, dropout=dropout)
         # Implementation of Feedforward model
@@ -216,17 +237,20 @@ class TransformerDecoderLayer(nn.Module):
                      memory_key_padding_mask: Optional[Tensor] = None,
                      pos: Optional[Tensor] = None,
                      query_pos: Optional[Tensor] = None):
+        # 1) query self-attention：100 个预测槽位互相通信，有助于避免重复负责同一目标。
         q = k = self.with_pos_embed(tgt, query_pos)
         tgt2 = self.self_attn(q, k, value=tgt, attn_mask=tgt_mask,
                               key_padding_mask=tgt_key_padding_mask)[0]
         tgt = tgt + self.dropout1(tgt2)
         tgt = self.norm1(tgt)
+        # 2) cross-attention：每个 query 根据当前表示，从整幅图像的 L 个位置取信息。
         tgt2 = self.multihead_attn(query=self.with_pos_embed(tgt, query_pos),
                                    key=self.with_pos_embed(memory, pos),
                                    value=memory, attn_mask=memory_mask,
                                    key_padding_mask=memory_key_padding_mask)[0]
         tgt = tgt + self.dropout2(tgt2)
         tgt = self.norm2(tgt)
+        # 3) 标准逐位置 FFN。处理后仍保持 [Q,B,C]，供下一 decoder 层继续细化。
         tgt2 = self.linear2(self.dropout(self.activation(self.linear1(tgt))))
         tgt = tgt + self.dropout3(tgt2)
         tgt = self.norm3(tgt)
@@ -270,10 +294,12 @@ class TransformerDecoderLayer(nn.Module):
 
 
 def _get_clones(module, N):
+    """深拷贝 N 个同结构但参数互不共享的层。"""
     return nn.ModuleList([copy.deepcopy(module) for i in range(N)])
 
 
 def build_transformer(args):
+    """把命令行超参数转换为 Transformer 实例；默认输出所有 decoder 层。"""
     return Transformer(
         d_model=args.hidden_dim,
         dropout=args.dropout,

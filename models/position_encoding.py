@@ -1,6 +1,10 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
-"""
-Various positional encodings for the transformer.
+"""二维位置编码。
+
+自注意力只根据内容比较 token，本身不知道 token 来自图片左上还是右下。
+位置编码把空间坐标注入注意力。正弦/余弦思想来自《Attention Is All You
+Need》，DETR 将一维序列版本扩展到图像的 x、y 两个方向，属于对基础
+Transformer 的视觉适配。
 """
 import math
 import torch
@@ -26,9 +30,15 @@ class PositionEmbeddingSine(nn.Module):
         self.scale = scale
 
     def forward(self, tensor_list: NestedTensor):
+        """返回与特征图同空间大小的位置张量 [B,C,H,W]。
+
+        cumsum 从有效 mask 构造相对坐标，因此不同尺寸图片在同一 padding batch
+        中仍以自己的有效区域归一化。x/y 各贡献 C/2 个通道。
+        """
         x = tensor_list.tensors
         mask = tensor_list.mask
         assert mask is not None
+        # mask=True 是 padding；取反后真实图像位置为 1。
         not_mask = ~mask
         y_embed = not_mask.cumsum(1, dtype=torch.float32)
         x_embed = not_mask.cumsum(2, dtype=torch.float32)
@@ -77,6 +87,7 @@ class PositionEmbeddingLearned(nn.Module):
 
 
 def build_position_encoding(args):
+    # hidden_dim=256 时 N_steps=128，y 编码 128 维 + x 编码 128 维 = 256。
     N_steps = args.hidden_dim // 2
     if args.position_embedding in ('v2', 'sine'):
         # TODO find a better way of exposing other arguments

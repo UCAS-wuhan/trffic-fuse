@@ -1,10 +1,10 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
-"""
-COCO evaluator that works in distributed mode.
+"""将模型预测转换为 COCO 格式并计算官方指标，支持分布式汇总。
 
-Mostly copy-paste from https://github.com/pytorch/vision/blob/edfd5a7/references/detection/coco_eval.py
-The difference is that there is less copy-pasting from pycocotools
-in the end of the file, as python3 can suppress prints with contextlib
+这里主要封装 pycocotools/torchvision reference，属于标准评估基础设施，不是
+DETR 论文创新。检测主线应重点看 ``update`` 与
+``prepare_for_coco_detection``；文件下半部分是对 pycocotools 逐图评估流程的
+兼容拷贝，无需在第一次阅读时深挖。
 """
 import os
 import contextlib
@@ -20,6 +20,7 @@ from util.misc import all_gather
 
 
 class CocoEvaluator(object):
+    """累积各 batch 预测，最后计算 COCO AP/AR 的状态对象。"""
     def __init__(self, coco_gt, iou_types):
         assert isinstance(iou_types, (list, tuple))
         coco_gt = copy.deepcopy(coco_gt)
@@ -34,6 +35,7 @@ class CocoEvaluator(object):
         self.eval_imgs = {k: [] for k in iou_types}
 
     def update(self, predictions):
+        """接收 ``{image_id: {boxes,scores,labels}}`` 并做逐图匹配统计。"""
         img_ids = list(np.unique(list(predictions.keys())))
         self.img_ids.extend(img_ids)
 
@@ -58,6 +60,7 @@ class CocoEvaluator(object):
             create_common_coco_eval(self.coco_eval[iou_type], self.img_ids, self.eval_imgs[iou_type])
 
     def accumulate(self):
+        # pycocotools 将逐图结果聚合到 IoU 阈值、类别、面积、maxDets 等维度。
         for coco_eval in self.coco_eval.values():
             coco_eval.accumulate()
 
@@ -77,6 +80,11 @@ class CocoEvaluator(object):
             raise ValueError("Unknown iou type {}".format(iou_type))
 
     def prepare_for_coco_detection(self, predictions):
+        """把 PostProcess 的像素 xyxy 转成 COCO 结果所需的 xywh 字典列表。
+
+        每个 query 形成一条 ``image_id/category_id/bbox/score`` 记录。COCOeval
+        会按 score 排序，并按 maxDets 等协议截取；这里不做人为阈值过滤。
+        """
         coco_results = []
         for original_id, prediction in predictions.items():
             if len(prediction) == 0:
@@ -163,6 +171,7 @@ class CocoEvaluator(object):
 
 
 def convert_to_xywh(boxes):
+    """像素 ``[x0,y0,x1,y1]`` 转回 COCO 结果格式 ``[x,y,w,h]``。"""
     xmin, ymin, xmax, ymax = boxes.unbind(1)
     return torch.stack((xmin, ymin, xmax - xmin, ymax - ymin), dim=1)
 

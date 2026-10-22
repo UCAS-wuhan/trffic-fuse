@@ -1,6 +1,13 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
-"""
-Modules to compute the matching cost and solve the corresponding LSAP.
+"""DETR 的匈牙利一对一匹配。
+
+【DETR 论文核心创新之一】把目标检测视为无序集合预测。传统检测器通常依赖
+anchor/proposal 的启发式正负样本分配，之后还需 NMS 删除重复框；DETR 在训练
+时直接寻找预测槽位与真实目标之间的全局最优一对一分配，促使每个目标只由
+一个 query 负责，从而可以直接输出最终集合。
+
+匈牙利算法本身是经典组合优化算法，SciPy 的 ``linear_sum_assignment`` 是
+通用基础工具；创新点是把它与 Transformer 检测和集合损失组合起来。
 """
 import torch
 from scipy.optimize import linear_sum_assignment
@@ -52,6 +59,8 @@ class HungarianMatcher(nn.Module):
             For each batch element, it holds:
                 len(index_i) = len(index_j) = min(num_queries, num_target_boxes)
         """
+        # 匹配是离散选择，无法也无需对选择过程求导；匹配完成后，损失仍会对
+        # 被选中的预测张量正常反向传播。
         bs, num_queries = outputs["pred_logits"].shape[:2]
 
         # We flatten to compute the cost matrices in a batch
@@ -59,12 +68,15 @@ class HungarianMatcher(nn.Module):
         out_bbox = outputs["pred_boxes"].flatten(0, 1)  # [batch_size * num_queries, 4]
 
         # Also concat the target labels and boxes
+        # 每张图目标数不同，先把 batch 中真值拼接；稍后用 sizes 再按图片拆开。
         tgt_ids = torch.cat([v["labels"] for v in targets])
         tgt_bbox = torch.cat([v["boxes"] for v in targets])
 
         # Compute the classification cost. Contrary to the loss, we don't use the NLL,
         # but approximate it in 1 - proba[target class].
         # The 1 is a constant that doesn't change the matching, it can be ommitted.
+        # 论文匹配代价使用 -p(class)，不是训练分类损失中的 -log p。
+        # 两者用途不同：这里仅需比较哪种配对更好。
         cost_class = -out_prob[:, tgt_ids]
 
         # Compute the L1 cost between boxes
@@ -74,6 +86,8 @@ class HungarianMatcher(nn.Module):
         cost_giou = -generalized_box_iou(box_cxcywh_to_xyxy(out_bbox), box_cxcywh_to_xyxy(tgt_bbox))
 
         # Final cost matrix
+        # 默认总成本 = 1*分类 + 5*L1 + 2*(-GIoU)。矩阵形状先是
+        # [B*Q, 所有图片目标总数]，随后恢复 batch 维。
         C = self.cost_bbox * cost_bbox + self.cost_class * cost_class + self.cost_giou * cost_giou
         C = C.view(bs, num_queries, -1).cpu()
 

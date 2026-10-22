@@ -1,4 +1,22 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
+"""DETR 训练与评估的总入口。
+
+初学者可以把本文件理解成“总导演”，它本身不实现 Transformer，也不解析
+COCO 标注，而是把各模块按下面的顺序连接起来：
+
+1. :func:`get_args_parser` 定义实验配置；
+2. :func:`datasets.build_dataset` 构造训练集与验证集；
+3. ``DataLoader + collate_fn`` 把不同尺寸图片组成一个 batch；
+4. :func:`models.build_model` 同时构造模型、损失函数和输出后处理器；
+5. :func:`engine.train_one_epoch` 训练一轮，:func:`engine.evaluate` 做 COCO 评估；
+6. 保存 checkpoint、训练日志和每轮验证结果。
+
+【基础知识】参数解析、DataLoader、AdamW、学习率调度器和 DDP 都是通用
+PyTorch 工程代码。
+【DETR 论文创新】模型中的 object query、Transformer 集合预测、匈牙利匹配
+和集合损失不在这里实现；它们分别位于 ``models/detr.py``、
+``models/transformer.py`` 和 ``models/matcher.py``。
+"""
 import argparse
 import datetime
 import json
@@ -18,6 +36,15 @@ from models import build_model
 
 
 def get_args_parser():
+    """定义命令行参数，并集中展示一次 DETR 实验的主要超参数。
+
+    最值得先记住的默认值：
+    - Transformer/检测头学习率 1e-4，ResNet 骨干学习率 1e-5；
+    - 6 层 encoder、6 层 decoder，隐藏维 256，8 个注意力头；
+    - 100 个 object queries，即一张图最多有 100 个预测槽位；
+    - 匹配和框回归中的 L1:GIoU 权重为 5:2；
+    - no-object 类别权重为 0.1，防止大量空槽位主导分类损失。
+    """
     parser = argparse.ArgumentParser('Set transformer detector', add_help=False)
     parser.add_argument('--lr', default=1e-4, type=float)
     parser.add_argument('--lr_backbone', default=1e-5, type=float)
@@ -103,6 +130,11 @@ def get_args_parser():
 
 
 def main(args):
+    """组装并运行一个完整实验。
+
+    【输入】``args`` 是 argparse.Namespace，包含模型、数据、优化和运行参数。
+    【输出】函数不直接返回模型；训练产物写入 ``args.output_dir``。
+    """
     utils.init_distributed_mode(args)
     print("git:\n  {}\n".format(utils.get_sha()))
 
@@ -118,6 +150,10 @@ def main(args):
     np.random.seed(seed)
     random.seed(seed)
 
+    # build_model 一次返回三个各司其职的对象：
+    # model：图片 -> 固定 100 个类别/框预测；
+    # criterion：预测 + 标注 -> 可反向传播的各项损失；
+    # postprocessors：归一化 cxcywh -> COCO 需要的原图像素坐标 xyxy。
     model, criterion, postprocessors = build_model(args)
     model.to(device)
 
@@ -128,6 +164,8 @@ def main(args):
     n_parameters = sum(p.numel() for p in model.parameters() if p.requires_grad)
     print('number of params:', n_parameters)
 
+    # 【为什么分两组】ImageNet 预训练的 ResNet 已有较好视觉特征，用更小的
+    # 1e-5 微调；随机初始化的 Transformer 与检测头用 1e-4 学得更快。
     param_dicts = [
         {"params": [p for n, p in model_without_ddp.named_parameters() if "backbone" not in n and p.requires_grad]},
         {
@@ -139,6 +177,8 @@ def main(args):
                                   weight_decay=args.weight_decay)
     lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer, args.lr_drop)
 
+    # dataset[i] 返回 (image, target)：
+    # image 是 [3,H,W] 的 float Tensor；target 是含 boxes/labels/image_id 等字段的字典。
     dataset_train = build_dataset(image_set='train', args=args)
     dataset_val = build_dataset(image_set='val', args=args)
 
@@ -149,9 +189,13 @@ def main(args):
         sampler_train = torch.utils.data.RandomSampler(dataset_train)
         sampler_val = torch.utils.data.SequentialSampler(dataset_val)
 
+    # RandomSampler 决定样本顺序；BatchSampler 再把索引分组。训练时 drop_last=True
+    # 可让每个优化步 batch 大小一致。验证集必须保留最后不足一个 batch 的样本。
     batch_sampler_train = torch.utils.data.BatchSampler(
         sampler_train, args.batch_size, drop_last=True)
 
+    # 关键点：不同 COCO 图片经过等比例缩放后仍可能大小不同，默认 stack 会失败。
+    # utils.collate_fn 会在右侧/底部补 0，并返回 NestedTensor(images, padding_mask)。
     data_loader_train = DataLoader(dataset_train, batch_sampler=batch_sampler_train,
                                    collate_fn=utils.collate_fn, num_workers=args.num_workers)
     data_loader_val = DataLoader(dataset_val, args.batch_size, sampler=sampler_val,
@@ -169,6 +213,8 @@ def main(args):
         model_without_ddp.detr.load_state_dict(checkpoint['model'])
 
     output_dir = Path(args.output_dir)
+    # resume 可以只用于评估官方权重，也可以恢复包含 optimizer/scheduler/epoch 的
+    # 完整训练状态。严格 load_state_dict 也会暴露模型配置和权重不一致的问题。
     if args.resume:
         if args.resume.startswith('https'):
             checkpoint = torch.hub.load_state_dict_from_url(
@@ -190,6 +236,8 @@ def main(args):
 
     print("Start training")
     start_time = time.time()
+    # 一个 epoch = 完整遍历一次 train2017。每轮训练后立刻在 val2017 上评估，
+    # 因此日志同时具有 train_* 与 test_* 字段。
     for epoch in range(args.start_epoch, args.epochs):
         if args.distributed:
             sampler_train.set_epoch(epoch)

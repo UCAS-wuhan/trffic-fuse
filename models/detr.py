@@ -1,6 +1,12 @@
 # Copyright (c) Facebook, Inc. and its affiliates. All Rights Reserved
-"""
-DETR model and criterion classes.
+"""DETR 的模型主体、集合损失和输出后处理。
+
+这是论文与代码对应关系最集中的文件：
+
+* :class:`DETR` 对应论文图 2 的 CNN + Transformer + prediction heads；
+* :class:`SetCriterion` 对应式 (1)(2) 的集合匹配与 Hungarian loss；
+* :class:`PostProcess` 只负责将网络输出转换为 COCO/可视化坐标；
+* :func:`build` 把 backbone、transformer、matcher、loss 组装成可训练系统。
 """
 import torch
 import torch.nn.functional as F
@@ -19,7 +25,7 @@ from .transformer import build_transformer
 
 
 class DETR(nn.Module):
-    """ This is the DETR module that performs object detection """
+    """从一批图片直接并行预测固定数量的“类别 + 边界框”槽位。"""
     def __init__(self, backbone, transformer, num_classes, num_queries, aux_loss=False):
         """ Initializes the model.
         Parameters:
@@ -34,9 +40,13 @@ class DETR(nn.Module):
         self.num_queries = num_queries
         self.transformer = transformer
         hidden_dim = transformer.d_model
+        # 每个 query 最终接两个很轻的预测头。+1 是 no-object，表示该槽位为空。
         self.class_embed = nn.Linear(hidden_dim, num_classes + 1)
         self.bbox_embed = MLP(hidden_dim, hidden_dim, 4, 3)
+        # 【DETR 创新】Q 个可学习 object queries 定义 Q 个集合预测槽位。
         self.query_embed = nn.Embedding(num_queries, hidden_dim)
+        # ResNet-50 输出 2048 通道，Transformer 隐藏维是 256；1x1 卷积只改通道，
+        # 不改变空间 H,W，是视觉模型中常见的通道投影方法。
         self.input_proj = nn.Conv2d(backbone.num_channels, hidden_dim, kernel_size=1)
         self.backbone = backbone
         self.aux_loss = aux_loss
@@ -50,7 +60,7 @@ class DETR(nn.Module):
                - "pred_logits": the classification logits (including no-object) for all queries.
                                 Shape= [batch_size x num_queries x (num_classes + 1)]
                - "pred_boxes": The normalized boxes coordinates for all queries, represented as
-                               (center_x, center_y, height, width). These values are normalized in [0, 1],
+                               (center_x, center_y, width, height). These values are normalized in [0, 1],
                                relative to the size of each individual image (disregarding possible padding).
                                See PostProcess for information on how to retrieve the unnormalized bounding box.
                - "aux_outputs": Optional, only returned when auxilary losses are activated. It is a list of
@@ -58,12 +68,16 @@ class DETR(nn.Module):
         """
         if isinstance(samples, (list, torch.Tensor)):
             samples = nested_tensor_from_tensor_list(samples)
+        # 例：samples [B,3,800,1200] -> src [B,2048,25,38]；
+        # pos 与 src 投影后的空间尺寸相同，通道为 256。
         features, pos = self.backbone(samples)
 
         src, mask = features[-1].decompose()
         assert mask is not None
+        # hs=[6,B,100,256]：6 个 decoder 层、B 张图、100 个 query、256 维表示。
         hs = self.transformer(self.input_proj(src), mask, self.query_embed.weight, pos[-1])[0]
 
+        # class=[6,B,100,92]；box=[6,B,100,4]。sigmoid 把 cxcywh 限制到 [0,1]。
         outputs_class = self.class_embed(hs)
         outputs_coord = self.bbox_embed(hs).sigmoid()
         out = {'pred_logits': outputs_class[-1], 'pred_boxes': outputs_coord[-1]}
@@ -101,6 +115,8 @@ class SetCriterion(nn.Module):
         self.weight_dict = weight_dict
         self.eos_coef = eos_coef
         self.losses = losses
+        # 未匹配的 query 都监督为 no-object。由于空槽位远多于真实目标，将其
+        # 分类权重降为 0.1，避免模型只学会预测“空”。
         empty_weight = torch.ones(self.num_classes + 1)
         empty_weight[-1] = self.eos_coef
         self.register_buffer('empty_weight', empty_weight)
@@ -114,6 +130,7 @@ class SetCriterion(nn.Module):
 
         idx = self._get_src_permutation_idx(indices)
         target_classes_o = torch.cat([t["labels"][J] for t, (_, J) in zip(targets, indices)])
+        # 先令所有 [B,Q] 槽位目标为 no-object，再把匹配槽位替换为真实类别。
         target_classes = torch.full(src_logits.shape[:2], self.num_classes,
                                     dtype=torch.int64, device=src_logits.device)
         target_classes[idx] = target_classes_o
@@ -150,6 +167,8 @@ class SetCriterion(nn.Module):
         src_boxes = outputs['pred_boxes'][idx]
         target_boxes = torch.cat([t['boxes'][i] for t, (_, i) in zip(targets, indices)], dim=0)
 
+        # L1 对绝对坐标差敏感，GIoU 关注框的重叠/包围关系且尺度更稳健；二者
+        # 互补。只对匹配到真实目标的 query 算框损失，空 query 没有“正确框”。
         loss_bbox = F.l1_loss(src_boxes, target_boxes, reduction='none')
 
         losses = {}
@@ -222,9 +241,11 @@ class SetCriterion(nn.Module):
         outputs_without_aux = {k: v for k, v in outputs.items() if k != 'aux_outputs'}
 
         # Retrieve the matching between the outputs of the last layer and the targets
+        # 第一步：为每张图选择 query<->target 的一对一全局最优对应关系。
         indices = self.matcher(outputs_without_aux, targets)
 
         # Compute the average number of target boxes accross all nodes, for normalization purposes
+        # 用全局平均目标数归一化框损失，让不同 batch/GPU 的目标密度不改变尺度。
         num_boxes = sum(len(t["labels"]) for t in targets)
         num_boxes = torch.as_tensor([num_boxes], dtype=torch.float, device=next(iter(outputs.values())).device)
         if is_dist_avail_and_initialized():
@@ -237,6 +258,8 @@ class SetCriterion(nn.Module):
             losses.update(self.get_loss(loss, outputs, targets, indices, num_boxes))
 
         # In case of auxiliary losses, we repeat this process with the output of each intermediate layer.
+        # 【为什么辅助监督】前 5 层 decoder 也直接收到学习信号；每层重新匹配，
+        # 因为不同层的 query 预测可能对应不同真实目标。
         if 'aux_outputs' in outputs:
             for i, aux_outputs in enumerate(outputs['aux_outputs']):
                 indices = self.matcher(aux_outputs, targets)
@@ -271,6 +294,8 @@ class PostProcess(nn.Module):
         assert len(out_logits) == len(target_sizes)
         assert target_sizes.shape[1] == 2
 
+        # 丢弃最后的 no-object 类后，为每个 query 取概率最高的真实类别。
+        # COCO evaluator 接收全部 100 个预测；画图阈值不参与正式 AP 计算。
         prob = F.softmax(out_logits, -1)
         scores, labels = prob[..., :-1].max(-1)
 
@@ -302,6 +327,11 @@ class MLP(nn.Module):
 
 
 def build(args):
+    """构建模型、损失和后处理器，返回给 main.py。
+
+    COCO 虽有 80 个实际类别，但 category_id 不连续且最大为 90。代码直接保留
+    原 ID，因此 num_classes=91，再加 no-object 后 logits 最后一维为 92。
+    """
     # the `num_classes` naming here is somewhat misleading.
     # it indeed corresponds to `max_obj_id + 1`, where max_obj_id
     # is the maximum id for a class in your dataset. For example,
@@ -317,6 +347,7 @@ def build(args):
         num_classes = 250
     device = torch.device(args.device)
 
+    # 三个核心组件从各自文件构建，边界清晰，便于单独理解。
     backbone = build_backbone(args)
 
     transformer = build_transformer(args)
@@ -331,6 +362,7 @@ def build(args):
     if args.masks:
         model = DETRsegm(model, freeze_detr=(args.frozen_weights is not None))
     matcher = build_matcher(args)
+    # 训练总损失默认是 CE + 5*L1 + 2*GIoU；cardinality 仅记录，不在权重字典中。
     weight_dict = {'loss_ce': 1, 'loss_bbox': args.bbox_loss_coef}
     weight_dict['loss_giou'] = args.giou_loss_coef
     if args.masks:
