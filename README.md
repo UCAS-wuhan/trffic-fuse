@@ -1,148 +1,366 @@
-# TrafficFuse
+# FastTracker
 
-## 新版：持久槽位雷达—视觉跟踪
+#### FastTracker is a real-Time and accurate visual tracking framework.
 
-PyTorch 研究核心位于 `src/trafficfuse/tracking`，提供图像/目标列表编码、几何偏置交叉注意力、
-关系注意力、门控递归状态、稳定训练绑定、流式身份/退出管理、TBPTT、检查点、评估与 PNG 预览。
-真实公司目标列表尚未接入；合成实验结果与失败必须查看 [验证报告](docs/validation-report.md)。
-模型实现可运行不代表已达到真实场景精度。既有 V2X 工具保留在下方说明。
+<div align="center">
 
-### 公司内网迁移与长时间消失
+<!--
+[**Hamidreza Hashempoor**](https://hamidreza-hashempoor.github.io/)
+-->
 
-完整文档：[内网迁移与使用](docs/internal-network-guide.md)、
-[网络结构与输入输出](docs/network-and-io.md)、[新增长时验证报告](docs/long-gap-validation.md)。
-纯网络目前**未通过**两分钟身份恢复验收。新增可选 `--mode long-gap`：确认停车后保护旧状态，
-重现优先关联历史身份；这是显式混合策略，不是宣称网络已学会长期遮挡。
-合成两分钟验证恢复2/2、无ID切换或重复；真实公司场景、视觉单独恢复和完全无观测离场仍未解决。
-源码迁移包在提交后用 `bash scripts/package_internal.sh` 生成；权重与数据另行迁移，不进入Git。
+<!-- **TMLCN 2025** -->
 
-```bash
-export PYTHONPATH=src
-python -m trafficfuse.tracking infer --checkpoint outputs/recurrent-tracker-smoke/stage2.pt \
-  --mode long-gap --retention-seconds 180 --wait 120 --device cuda:0 \
-  --output outputs/long-gap-inference
+</div>
+
+
+
+<div align="center">
+  <img src="./figs/tracker_radar.jpg" alt="Image main" width="30%" style="margin: 1%;">
+</div>
+
+FastTracker is a general-purpose multi-object tracking framework designed for complex traffic scenes. FastTracker supports diverse object types—especially vehicles—and maintains identity through heavy occlusion and complex motion. It combines an occlusion-aware re-identification module with road-structure-aware tracklet refinement, using semantic priors like lanes and crosswalks for better trajectory accuracy. _[Hamidreza Hashempoor](https://hamidreza-hashempoor.github.io/),  Yu Dong Hwang_.
+
+##  Updates
+
+| Date | Update |
+|------|---------|
+| **2025-12-03** |  Class aware motion prediction source code (import `fasttracker_cls.py` and `kalman_filter_cls.py` instead of `fasttracker.py` and `kalman_filter.py`). |
+| **2025-10-31** |  Added C++ deployment version (FastTracker_CPP). |
+| **2025-10-21** |  Added ROI and Cone handling functions source codes. |
+
+
+## Resources
+| Huggingface Dataset | Paper |
+|:-----------------:|:-------:|
+|[![dataset](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Dataset-blue)](https://huggingface.co/datasets/Hamidreza-Hashemp/FastTracker-Benchmark)|[![arXiv](https://img.shields.io/badge/arXiv-2508.14370-blue)](https://arxiv.org/abs/2508.14370)
+
+
+
+
+## Benchmark
+FastTrack-Benchmark is a high-density multi-object tracking benchmark tailored for complex urban traffic scenes. It features 800K annotations across 12 diverse scenarios with 9 object classes, offering over 5× higher object density than existing benchmarks—making it ideal for evaluating trackers under extreme occlusion, interaction, and scene variety.
+The Benchmark is public and available in our [**Huggingface Dataset**](https://huggingface.co/datasets/Hamidreza-Hashemp/FastTracker-Benchmark)
+
+
+<div align="center">
+  <img src="./figs/fasttrack_benchmark.jpg" alt="Image main" width="50%" style="margin: 1%;">
+</div>
+
+## Framework
+
+Occlusion-aware tracking strategy framework that detects occluded tracklets based on center-proximity with nearby objects. Once detected, occluded tracklets are marked inactive, their motion is dampened to prevent drift, and their bounding boxes are slightly enlarged to aid re-identification. 
+
+<div align="center">
+<img src="./figs/fasttrack_occ_alg.jpg" alt="Occlusion Algorithm" style="width:70%;"/>
+</div>
+
+## Tracking performance
+### Results on MOT challenge test set
+| Dataset    | MOTA | IDF1 | HOTA | FP    | FN     | IDs |
+|------------|------|------|------|-------|--------|-----|
+| MOT16      | 79.1 | 81.0 | 66.0 | 8785  | 29028  | 290 |
+| MOT17      | 81.8 | 82.0 | 66.4 | 26850 | 75162  | 885 |
+| MOT20      | 77.9 | 81.0 | 65.7 | 24590 | 89243  | 684 |
+| FastTracker| 64.4 | 79.2 | 61.5 | 29730 | 68541  | 251 |
+
+## Installation on the host machine
+
+Steps: Setup the environment
+```shell
+cd <home>
+conda create --name FastTracker python=3.9
+conda activate FastTracker
+pip3 install -r requirements.txt  # Ignore the errors
+python setup.py develop
+pip3 install cython
+conda install -c conda-forge pycocotools
+pip3 install cython_bbox
 ```
 
-迁移后没有该权重时，先按内网手册的受限训练命令生成自己的checkpoint。
 
-环境已存在于 `trafficfuse` 容器：`/opt/venvs/torch/bin/python`，PyTorch 2.11.0+cu130。
-**不要重新安装或替换 PyTorch。** 宿主机源码映射到 `/workspace/TrafficFuse/trafficfuse`。
-以下在容器中运行（宿主机可先执行 `docker exec -it trafficfuse bash`）：
 
-```bash
-cd /workspace/TrafficFuse/trafficfuse
-export PYTHONPATH=src
-export OMP_NUM_THREADS=2
-python -m pytest -q
-# D=256 正常配置；最多 180 秒，GPU 0 的分配上限 20%
-python -m trafficfuse.tracking train --config configs/recurrent-tracker.yaml
-# 小样本快速实验使用显式 D=64
-python -m trafficfuse.tracking train --dim 64 --epochs 60 --wait 12 --device cuda:0 --max-seconds 180
-python -m trafficfuse.tracking infer --checkpoint outputs/recurrent-tracker-smoke/full.pt --wait 120 --device cuda:0 --output outputs/recurrent-tracker-infer
-python -m trafficfuse.tracking evaluate --checkpoint outputs/recurrent-tracker-smoke/full.pt --wait 120 --device cuda:0
-# 从最近完整序列边界恢复，不加载跨序列旧状态
-python -m trafficfuse.tracking train --resume outputs/recurrent-tracker-smoke/full.pt --checkpoint outputs/recurrent-tracker-smoke/resumed.pt --device cuda:0
+## Data preparation
+
+Download [MOT16](https://motchallenge.net/), [MOT17](https://motchallenge.net/), [MOT20](https://motchallenge.net/), [FastTracker](https://huggingface.co/datasets/Hamidreza-Hashemp/FastTracker-Benchmark) and put them under `./datasets` in the following structure:
+```
+datasets
+   |——————FastTracker
+   |        └——————train
+   |        └——————test
+   |——————MOT16
+   |        └——————train
+   |        └——————test
+   |——————mot
+   |        └——————train
+   |        └——————test
+   └——————MOT20
+            └——————train
+            └——————test
+
 ```
 
-`--manifest /path/sequence.json` 使用标准真实序列接口；字段和缺失掩码见
-[设计说明](docs/design.md)，数据核查与待补信息见 [上下文](docs/context.md)。
-新适配器不猜测厂商速度、坐标或矩形语义。支持无雷达与缺标定；缺标定时视觉为全局读取。
-输出 `tracks.jsonl` 包含时间戳、序列、track_id、位置、速度、存在概率和直接雷达支持，
-`metrics.json` 包含分阶段/缺失时长误差、身份切换、恢复、重复和漏检；`preview.png` 为简洁图像/道路图。
-一次完整三组受限实验：`bash scripts/run_tracking_smoke.sh`。
+Then, you need to turn the datasets to COCO format and mix different training data:
 
-使用实际 V2X 单帧构造代理目标列表与人工缺失序列（输出目录须尚不存在）：
+```shell
+cd <home>
+python tools\\convert_mot16_to_coco.py
+python tools\\convert_mot17_to_coco.py 
+python tools\\convert_mot20_to_coco.py
+```
+(For FastTracker benchmark use  [`convert_to_coco.py`](https://huggingface.co/datasets/Hamidreza-Hashemp/FastTracker-Benchmark/blob/main/convert_to_coco.py)
+to make annotations.
+
+## Pretrained Weights
+
+To use FastTracker's default models for MOT17 and MOT20 benchmarks, download the following pretrained weights from the [ByteTrack repository](https://github.com/ifzhang/ByteTrack):
+
+- `bytetrack_x_mot17.pth.tar`  
+- `bytetrack_x_mot20.pth.tar`  
+
+Place both files into the `./pretrained/` directory.
+
+For **MOT16 benchmark**, you can use weights trained for MOT17 `bytetrack_x_mot17.pth.tar`. For the **FastTrack benchmark**, which includes multiple object classes beyond pedestrians, you need to retrain the YOLOX for multi-class detection. 
+
+The FastTrack benchmark uses `frame, id, bb_left, bb_top, bb_width, bb_height, conf, class, 1.0` format which is similar to the standard MOT format (except that class is added and x,y,z coordinates are removed), where each `gt/gt.txt` file already provides frame-level detections with object class annotations. To train a detector:
+
+1. You **do not need to extract frames manually**—the frame-wise detections are already specified.
+2. Simply **ignore the track IDs** in `gt.txt`, as detector training requires only bounding boxes and class labels.
+3. Convert the annotations to COCO-style format using the provided class and bounding box info.
+4. Use the ByteTrack training scripts to retrain YOLOX with the new annotations.
+
+This enables FastTracker to detect and track multiple object types effectively in complex traffic environments.
+
+
+## Tracking
+
+Run FastTracker:
+
+To evaluate **FastTracker** on the **MOT17 benchmark** and **MOT20 benchmark**, simply run the following command:
 
 ```bash
-python -m trafficfuse.tracking.v2x_simulation --output outputs/v2x-recurrent-sim-short --wait 8
-python -m trafficfuse.tracking.v2x_simulation --output outputs/v2x-recurrent-sim-long --wait 120
-python -m trafficfuse.tracking train --manifest outputs/v2x-recurrent-sim-short/sequence.json --checkpoint outputs/v2x-recurrent-sim-short/full.pt --dim 64 --slots 16 --births 8 --epochs 60 --device cuda:0 --max-seconds 180
-python -m trafficfuse.tracking infer --manifest outputs/v2x-recurrent-sim-long/sequence.json --checkpoint outputs/v2x-recurrent-sim-short/full.pt --device cuda:0 --output outputs/v2x-recurrent-infer
-python -m trafficfuse.tracking evaluate --manifest outputs/v2x-recurrent-sim-long/sequence.json --checkpoint outputs/v2x-recurrent-sim-short/full.pt --device cuda:0 --output outputs/v2x-recurrent-eval
+bash run_mot17.sh
+bash run_mot20.sh
 ```
+For  **MOT16 benchmark** and **FatTracker benchmark**, you can use `bash run_mot17.sh`, but need to change the weight directory, experiment name and experiment file.
 
-此模拟重复真实静态图像，时间轴、连续身份、停车缺失和离场为人为设定；使用相机 X/Z
-参考平面，不假装有道路平面标定。它检验真实外观/代理目标下的数据链路与静止保持，
-不是真实连续交通序列的身份验证。训练与长序列来自同一帧，属于过拟合压力测试。
+### ⚙️ Understanding `run_mot17.sh` and `run_mot20.sh` Configuration:
 
-## 既有 V2X-Radar-I 工具
-
-TrafficFuse 是面向本地 V2X-Radar-I 的路侧雷达—视觉研究工具。它读取 `image_2` 主相机、
-4D 雷达点迹、KITTI 扩展标签和逐帧标定，输出视觉检测、雷达聚类、目标级融合、离线指标
-以及公司目标级数据。
-
-## 数据与坐标
-
-- 容器内数据：`/datasets/V2X-Radar-I`，只读；
-- 主相机：`training/image_2`；
-- 雷达点：N×5 float32，字段为 `x,y,z,range,radial_velocity`；
-- 设备坐标：以主相机设备为原点，X 向右、Y 向前、Z 向上；
-- 原始 V2X 文件和原生坐标不会被覆盖。
-
-`image_1/image_3` 可被读取，但本阶段不参与融合。融合入口只消费已经配对和标定的数据，
-不负责在线同步或标定。
-
-## 容器内使用
+The `run_mot17.sh` script begins by defining a set of key variables that control the evaluation pipeline:
 
 ```bash
-cd /workspace/TrafficFuse/trafficfuse
-pip install -e .
-trafficfuse inspect v2x-radar-i /datasets/V2X-Radar-I
+EXP_FILE="exps/example/xx"
+CKPT="pretrained/bytetrack_x_motxx.pth.tar"
+BATCH=1
+DEVICES=1
+EXPERIMENT_NAME="xx"
+OUTPUTS_ROOT="YOLOX_outputs"
+CONFIGS_DIR="./configs"
 ```
 
-零微调 COCO YOLOv8l 的 32 帧冒烟检测：
+Here is the defenition of each variable:
+
+* `EXP_FILE`:
+Path to the YOLOX experiment definition file. This file specifies the model architecture, dataset format, and preprocessing.
+Example: `exps/example/mot/yolox_x_mix_det.py`.
+
+* `CKPT`:
+Path to the pretrained checkpoint file. For `MOT17` or `MOT20`, you must download the appropriate `.pth.tar` file from the ByteTrack repository
+ and place it under the `./pretrained/` directory.
+Examples: `pretrained/bytetrack_x_mot17.pth.tar` or `pretrained/bytetrack_x_mot20.pth.tar`
+
+* `BATCH`:
+The batch size used during inference. Typically set to `1` for tracking tasks.
+
+* `DEVICES`:
+Number of GPUs to use. Set to `1` for single-GPU setups. Can be increased for parallel evaluation.
+
+* `EXPERIMENT_NAME`:
+A unique name identifying the current experiment.
+The outputs (logs, tracking results, etc.) will be saved under `YOLOX_outputs/<EXPERIMENT_NAME>/`.
+
+* `OUTPUTS_ROOT`:
+The root directory where experiment outputs are saved.
+
+* `CONFIGS_DIR`:
+Directory containing multiple `.json` configuration files. Each config file defines tracking hyperparameters such as thresholds, buffer sizes, and occlusion handling settings.
+The script automatically runs tracking once per config file inside this folder.
+
+### 📄 Details of Tracking Configuration Files (./configs/*.json)
+Each JSON file inside the `./configs` directory specifies a different set of hyperparameters for tracking evaluation.
+
+* `track_thresh`:
+Minimum detection score for initializing or updating a track. Lowering this allows weaker detections to be considered.
+
+* `track_buffer`:
+Maximum number of frames a tracklet is kept alive without receiving a matching detection.
+
+* `match_thresh`:
+IOU threshold used for associating detections to existing tracklets.
+
+* `min_box_area`:
+Minimum area of bounding boxes to be considered for tracking. Useful for filtering out tiny detections.
+
+* `reset_velocity_offset_occ`:
+Velocity smoothing offset applied when a tracklet is marked as occluded. Higher values help reduce drift.
+
+* `reset_pos_offset_occ`:
+Position smoothing offset for occluded objects. Controls how much the predicted position can shift.
+
+* `enlarge_bbox_occ`:
+Factor to enlarge bounding boxes of occluded objects. Helps improve re-identification during reappearance.
+
+* `dampen_motion_occ`:
+Dampening factor for the velocity vector of occluded objects. Reduces aggressive forward prediction.
+
+* `active_occ_to_lost_thresh`:
+Number of frames an occluded object can remain unmatched before being marked as lost.
+
+* `init_iou_suppress`:
+IOU suppression threshold used to avoid initializing duplicate tracks from overlapping detections.
+
+* `ROIs`:
+Defines all Regions of Interest (ROIs) in the scene, each described by a polygon of corner points in pixel coordinates.
+
+* `roi_repair_max_gap`:
+Maximum number of frames a track can disappear within an ROI before it’s considered broken and needs re-initialization.
+
+* `dir_window_N`:
+Sliding window length (in frames) for estimating object motion direction stability.
+
+* `dir_margin_deg`:
+Angular tolerance (in degrees) allowed when comparing direction estimates — smaller values enforce stricter direction consistency.
+
+
+### 📦 Output Structure 
+After running each .sh file (e.g., `run_mot17.sh` or `run_mot20.sh`), the full set of tracking results will be saved in:
+```shell
+./YOLOX_outputs/<EXPERIMENT_NAME>/runX/track_results/
+```
+
+* Each `runX` folder (e.g., `run000`, `run001`, ...) corresponds to a different config file in the `./configs` directory.
+
+* Inside each `track_results/` folder, you will find `.txt` result files for each video sequence.
+
+* These result files are already formatted in the standard MOT Challenge format and can be directly submitted to the MOT Challenge evaluation server.
+
+To reproduce the best performance reported in our paper and in MOT Challenge server, you need to tune the hyperparameters for each video sequence individually 
+in  [lines 150-170 mot_evaluator.py](https://github.com/Hamidreza-Hashempoor/FastTracker/blob/main/yolox/evaluators/mot_evaluator.py).
+This is done by editing the corresponding JSON config file in `./configs/` with sequence-specific values (e.g., `track_thresh`, `match_thresh`, etc.).
+
+## Obtain MOTA /IDS/ HOTA and other evaluation
+To evaluate tracking performance using standard metrics such as MOTA, IDF1, HOTA, FP, FN, and ID switches, we use the [TrackEval repository](https://github.com/JonathonLuiten/TrackEval).
+
+### 🧪 Run Evaluation with run_eval.sh
+After running your tracking experiments, simply execute:
+```bash
+run_eval.sh
+```
+This script will evaluate the results produced in each:
+```bash
+./YOLOX_outputs/<EXPERIMENT_NAME>/runX/track_results/
+```
+
+* Each runX corresponds to a different tracking configuration file used during tracking.
+
+* The results from TrackEval will be saved under the same `track_results/` directory.
+
+* These include `.txt` summary files containing the full set of metrics
+
+### ⚙️ Understanding run_eval.sh Configuration
+The `run_eval.sh` script is used to evaluate the tracking results using TrackEval.
+It defines several key variables that control what experiment to evaluate, where the predictions are located, and where the ground-truth lives. In this bash file, as example, we have:
+```shell
+TRACKEVAL_ROOT="${SCRIPT_DIR}/TrackEval"
+BENCHMARK="MOT15"
+USE_PARALLEL="False"
+
+TRACK_SCRIPT="tools/track.py"
+HOTA_PREP="${TRACKEVAL_ROOT}/hotaPreparation.py"
+RUN_MOT="${TRACKEVAL_ROOT}/scripts/run_mot_challenge.py"
+path_folder="${TRACKEVAL_ROOT}/data/"
+EXP_DIR="${OUTPUTS_ROOT}/${EXPERIMENT_NAME}"
+
+GT_ROOT="${SCRIPT_DIR}/gt/MOT17"
+RESULTS_DIR="${SCRIPT_DIR}/YOLOX_outputs/yolox_x_mix_det/run002/track_results"
+```
+* `TRACKEVAL_ROOT`: Path to the local clone of the TrackEval
+ repository.
+
+* `BENCHMARK`: The benchmark to evaluate against. Must match the format expected by TrackEval.
+
+* `USE_PARALLEL`: Set to "`True`" to enable parallel evaluation over multiple sequences.
+
+* `TRACK_SCRIPT`: (Optional) Path to your internal tracking script, if reused during eval.
+
+* `HOTA_PREP`: Path to the script that prepares outputs for HOTA evaluation.
+
+* `RUN_MOT`: Path to TrackEval’s main evaluation script (`run_mot_challenge.py`).
+
+* `path_folder`: Internal path for TrackEval data structures.
+
+* `GT_ROOT`: Path to the directory containing ground truth annotations in `MOT` format. Update this path to point to the correct benchmark dataset.
+
+* `RESULTS_DIR`: Directory containing tracking result `.txt` files (in `MOT` format).
+
+## Post-processing with Gaussian Smoothing Interpolation (GSI)
+After running your tracking experiments, you can optionally apply Gaussian Smoothing Interpolation to refine the results. We provide a tool for this:
 
 ```bash
-trafficfuse detect v2x-radar-i \
-  /datasets/V2X-Radar-I \
-  outputs/v2x-radar-i-yolov8l-smoke \
-  --config configs/v2x-radar-i-baseline.yaml \
-  --model models/yolov8l.pt \
-  --split val --max-frames 32 --device 0 --batch-size 16 --visualizations 8
+tools/GSI.py
+```
+To run GSI on your saved tracking results:
+```bash
+python tools/GSI.py \
+    --loadpath "./YOLOX_outputs/experiment_name/runx/track_results" \
+    --savepath "./YOLOX_outputs/experiment_name/runx/track_results_gsi"
 ```
 
-雷达聚类和目标级融合：
+* `--loadpath`: Path to the directory containing the original tracking result `.txt` files. These are generated after running `run_mot17.sh` or `run_mot20.sh`.
+
+* `--savepath`: Output directory where the smoothed results will be saved.
+
+* The smoothed results will maintain `MOT` format, and can be used directly for evaluation.
+
+This post-processing step is optional and meant for offline use only — it is not applicable in real-time systems.
+
+## Deployment
+
+* Deployment for C++ application is added. Refer to `deployc/c++`.
+## Demo
+
+
+<div align="center">
+  <img src="./figs/fasttrack_occ_enlarge_bb.jpg" alt="Image main" width="50%" style="margin: 1%;">
+</div>
+
+
+Simply run:
 
 ```bash
-trafficfuse fusion-baseline v2x-radar-i \
-  /datasets/V2X-Radar-I \
-  outputs/v2x-radar-i-fusion-smoke \
-  --config configs/v2x-radar-i-baseline.yaml \
-  --split val --max-frames 32 \
-  --detections outputs/v2x-radar-i-yolov8l-smoke \
-  --visualizations 8
+python tools/demo_track.py video -f exps/example/mot/yolox_x_mix_det.py -c pretrained/bytetrack_x_mot17.pth.tar --fp16 --fuse --save_result
 ```
 
-交互检查完整 4D 雷达点云、可选 LiDAR 和三维真值框：
+## Citation
+If you use our code or Benchmark, please cite our work.
 
-```bash
-trafficfuse view-3d v2x-radar-i /datasets/V2X-Radar-I --frame-id 000080
+
+```
+@misc{hashempoor2025fasttrackerrealtimeaccuratevisual,
+      title={FastTracker: Real-Time and Accurate Visual Tracking}, 
+      author={Hamidreza Hashempoor and Yu Dong Hwang},
+      year={2025},
+      eprint={2508.14370},
+      archivePrefix={arXiv},
+      primaryClass={cs.CV},
+      url={https://arxiv.org/abs/2508.14370}, 
+}
 ```
 
-鼠标、切帧快捷键、速度颜色和图形环境配置见
-[V2X-Radar-I Open3D 三维点云查看器](docs/v2x-radar-i-open3d-viewer.md)。
+## Acknowledgement
+Our work is built upon [YOLOX](https://github.com/Megvii-BaseDetection/YOLOX), [ByteTrack](https://github.com/FoundationVision/ByteTrack/tree/main), [TransTrack](https://github.com/PeizeSun/TransTrack) and [TrackEval](https://github.com/JonathonLuiten/TrackEval). Highly appreciated!
 
-去掉两个 `--max-frames 32` 即运行完整 1,500 帧验证集。检测缓存和融合分离，调整聚类或
-关联参数时无需重复执行 GPU 推理。
 
-完整实验参数以 `configs/v2x-radar-i-baseline.yaml` 为准；命令行参数可用于冒烟帧数、
-可视化数量或临时阈值覆盖。完整结果可导出为逐帧公司 JSONL，包含无目标的空帧：
 
-```bash
-trafficfuse export-targets \
-  outputs/v2x-radar-i-fusion-val/tables/fused_targets.parquet \
-  outputs/v2x-radar-i-fusion-val/company_targets.jsonl
-```
 
-## 输出
 
-- `vision_detections.parquet`：真实检测器二维预测；
-- `radar_clusters.parquet`：聚类质心、速度和原始成员点索引；
-- `associations.parquet`：投影候选的一对一关联、实际锚点及离线评测身份；
-- `fused_targets.parquet`：不含真值身份的部署目标级结果；
-- `frame_metrics.parquet`、`metrics.json`：检测、聚类与关联指标；
-- `samples/*.png`：动态原始回波、聚类成员、质心、最近点、实际关联锚点和视觉框。
 
-详细字段见 [数据格式](docs/data-format.md)，数据说明见
-[V2X-Radar-I](docs/datasets/v2x-radar-i.md)，当前基线见
-[V2X-Radar-I 检测融合基线](docs/v2x-radar-i-baseline.md)。
