@@ -1,0 +1,9 @@
+{
+  "file": "/data/datasets/COCO/archives/train2017.zip",
+  "bytes": 19336861798,
+  "sha256": "69a8bb58ea5f8f99d24875f21416de2e9ded3178e903f1f7603e283b9e06d929",
+  "train_images": 118287,
+  "train_annotations": 860001,
+  "zip_crc": "all entries passed",
+  "image_file_presence": "all annotation images present"
+}
