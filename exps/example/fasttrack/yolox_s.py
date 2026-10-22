@@ -20,12 +20,12 @@ class Exp(YOLOXExp):
         self.input_size = (608, 1088)
         self.test_size = (608, 1088)
         self.random_size = (12, 26)
-        self.max_epoch = 40
+        self.max_epoch = 10
         self.print_interval = 20
         self.eval_interval = 5
         self.test_conf = 0.001
         self.nmsthre = 0.7
-        self.no_aug_epochs = 5
+        self.no_aug_epochs = 2
         self.basic_lr_per_img = 0.001 / 64.0
         self.warmup_epochs = 1
         self.data_num_workers = 8

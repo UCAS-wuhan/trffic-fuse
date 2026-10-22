@@ -25,7 +25,8 @@ def test_fasttrack_experiment_contract():
     assert exp.test_size == (608, 1088)
     assert exp.seed == 42
     assert 1 <= exp.data_num_workers <= 8
-    assert exp.max_epoch == 40
+    assert exp.max_epoch == 10
+    assert exp.no_aug_epochs == 2
 
 
 def test_training_wrapper_uses_bounded_single_gpu_defaults():
