@@ -63,9 +63,18 @@ class STrack(BaseTrack):
                 if st.state != TrackState.Tracked:
                     multi_mean[i][7] = 0
 
-            for st in stracks:
-                st.kalman_filter.set_dt(st.dt)
-            multi_mean, multi_covariance = STrack.shared_kalman.multi_predict(multi_mean, multi_covariance)
+            predicted_mean = multi_mean.copy()
+            predicted_covariance = multi_covariance.copy()
+            time_steps = np.asarray([st.dt if st.dt is not None else 1.0 for st in stracks])
+            for time_step in np.unique(time_steps):
+                indices = np.flatnonzero(time_steps == time_step)
+                STrack.shared_kalman.set_dt(time_step)
+                means, covariances = STrack.shared_kalman.multi_predict(
+                    multi_mean[indices], multi_covariance[indices]
+                )
+                predicted_mean[indices] = means
+                predicted_covariance[indices] = covariances
+            multi_mean, multi_covariance = predicted_mean, predicted_covariance
             for i, (mean, cov) in enumerate(zip(multi_mean, multi_covariance)):
                 stracks[i].mean = mean
                 stracks[i].covariance = cov

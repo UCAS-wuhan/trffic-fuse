@@ -48,15 +48,34 @@ def test_validate_sequence_coverage_requires_every_gt_sequence(tmp_path):
 def test_comparable_manifests_require_same_checkpoint_and_split(tmp_path):
     checkpoint = tmp_path / "model.pth"
     split = tmp_path / "split.json"
+    gt = tmp_path / "gt/seq_a/gt"
+    gt.mkdir(parents=True)
+    (gt / "gt.txt").write_text("1,1,0,0,10,10,1,1,1\n")
     checkpoint.write_bytes(b"weights")
     split.write_text(json.dumps({"sequences": ["a", "b"]}))
-    first = make_run_manifest(checkpoint, split, "byte", {"threshold": 0.5})
-    second = make_run_manifest(checkpoint, split, "fast", {"threshold": 0.5})
+    first = make_run_manifest(checkpoint, split, tmp_path / "gt", "byte", {"threshold": 0.5})
+    second = make_run_manifest(checkpoint, split, tmp_path / "gt", "fast", {"threshold": 0.5})
 
     validate_comparable_manifests([first, second])
     second["split_sha256"] = "different"
     with pytest.raises(ValueError, match="split"):
         validate_comparable_manifests([first, second])
+
+
+def test_manifest_hash_covers_ground_truth_contents(tmp_path):
+    checkpoint = tmp_path / "model.pth"
+    split = tmp_path / "split.json"
+    gt_file = tmp_path / "gt/seq_a/gt/gt.txt"
+    gt_file.parent.mkdir(parents=True)
+    checkpoint.write_bytes(b"weights")
+    split.write_text("{}")
+    gt_file.write_text("1,1,0,0,10,10,1,1,1\n")
+
+    before = make_run_manifest(checkpoint, split, tmp_path / "gt", "byte", {})
+    gt_file.write_text("1,1,1,0,10,10,1,1,1\n")
+    after = make_run_manifest(checkpoint, split, tmp_path / "gt", "byte", {})
+
+    assert before["gt_sha256"] != after["gt_sha256"]
 
 
 def test_summarize_trackeval_result_includes_sequences_and_combined():

@@ -19,6 +19,21 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
+def ground_truth_sha256(gt_root):
+    gt_root = Path(gt_root)
+    paths = sorted(gt_root.glob("*/gt/gt.txt"))
+    if not paths:
+        raise ValueError("no ground-truth files found in {}".format(gt_root))
+    digest = hashlib.sha256()
+    for path in paths:
+        digest.update(path.relative_to(gt_root).as_posix().encode())
+        digest.update(b"\0")
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest()
+
+
 def normalize_mot_results(source, target):
     rows = []
     with Path(source).open(newline="") as handle:
@@ -62,12 +77,14 @@ def validate_sequence_coverage(gt_root, results_dir):
     return expected
 
 
-def make_run_manifest(checkpoint, split_manifest, tracker, config):
+def make_run_manifest(checkpoint, split_manifest, gt_root, tracker, config):
     return {
         "checkpoint": str(Path(checkpoint).resolve()),
         "checkpoint_sha256": file_sha256(checkpoint),
         "split_manifest": str(Path(split_manifest).resolve()),
         "split_sha256": file_sha256(split_manifest),
+        "gt_root": str(Path(gt_root).resolve()),
+        "gt_sha256": ground_truth_sha256(gt_root),
         "tracker": tracker,
         "config": config,
     }
@@ -78,11 +95,14 @@ def validate_comparable_manifests(manifests):
         raise ValueError("at least one manifest is required")
     checkpoint = manifests[0]["checkpoint_sha256"]
     split = manifests[0]["split_sha256"]
+    ground_truth = manifests[0]["gt_sha256"]
     for manifest in manifests[1:]:
         if manifest["checkpoint_sha256"] != checkpoint:
             raise ValueError("checkpoint hashes differ across ablations")
         if manifest["split_sha256"] != split:
             raise ValueError("split hashes differ across ablations")
+        if manifest["gt_sha256"] != ground_truth:
+            raise ValueError("ground-truth hashes differ across ablations")
 
 
 def summarize_trackeval_result(result):
@@ -182,7 +202,7 @@ def main():
     config = json.loads(args.config.read_text()) if args.config else {}
     output = Path(args.output)
     manifest = make_run_manifest(
-        args.checkpoint, args.split_manifest, args.tracker_name, config
+        args.checkpoint, args.split_manifest, args.gt_root, args.tracker_name, config
     )
     output.mkdir(parents=True, exist_ok=True)
     (output / "run_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

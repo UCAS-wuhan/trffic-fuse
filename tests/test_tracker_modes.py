@@ -1,12 +1,15 @@
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from tools.track import make_parser
 from yolox.evaluators.mot_evaluator import build_tracker
 from yolox.tracker.byte_tracker import BYTETracker
 from yolox.tracker.fasttracker import Fasttracker as FastTracker
+from yolox.tracker.basetrack import TrackState
 from yolox.tracker.fasttracker_cls import Fasttracker as ClassAwareFastTracker
+from yolox.tracker.fasttracker_cls import STrack as ClassAwareTrack
 from yolox.tracker.kalman_filter_cls import KalmanFilter as ClassAwareKalmanFilter
 
 
@@ -38,6 +41,25 @@ def test_class_aware_tracker_uses_class_aware_kalman_filter():
 
     assert isinstance(tracker.kalman_filter, ClassAwareKalmanFilter)
     assert isinstance(tracker.tracked_stracks, list)
+
+
+def test_class_aware_batch_prediction_applies_each_tracks_time_step():
+    tracks = [
+        ClassAwareTrack([0, 0, 10, 10], 0.9, cls_id=0),
+        ClassAwareTrack([0, 0, 10, 10], 0.9, cls_id=4),
+    ]
+    for track in tracks:
+        track.mean = np.array([0.0, 0.0, 1.0, 10.0, 5.0, 0.0, 0.0, 0.0])
+        track.covariance = np.eye(8)
+        track.kalman_filter = ClassAwareKalmanFilter()
+        track.state = TrackState.Tracked
+    tracks[0].dt = 0.2
+    tracks[1].dt = 1.0
+
+    ClassAwareTrack.multi_predict(tracks)
+
+    assert tracks[0].mean[0] == pytest.approx(1.0)
+    assert tracks[1].mean[0] == pytest.approx(5.0)
 
 
 @pytest.mark.parametrize(
