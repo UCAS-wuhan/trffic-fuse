@@ -8,7 +8,7 @@ import torch.nn.functional as F
 import json
 import math
 
-from .kalman_filter import KalmanFilter
+from .kalman_filter_cls import KalmanFilter
 from yolox.tracker import matching
 from .basetrack import BaseTrack, TrackState
 

@@ -14,6 +14,7 @@ from yolox.utils import (
 )
 from yolox.tracker.byte_tracker import BYTETracker
 from yolox.tracker.fasttracker import Fasttracker
+from yolox.tracker.fasttracker_cls import Fasttracker as ClassAwareFasttracker
 from yolox.deepsort_tracker.deepsort import DeepSort
 
 import contextlib
@@ -38,6 +39,16 @@ DEFAULT_CFG: Dict[str, Any] = {
     "active_occ_to_lost_thresh": 15,
     "init_iou_suppress": 0.8,
 }
+
+
+def build_tracker(mode, args, config):
+    if mode == "byte":
+        return BYTETracker(args)
+    if mode == "fast":
+        return Fasttracker(args, config)
+    if mode == "fast-cls":
+        return ClassAwareFasttracker(args, config)
+    raise ValueError("unknown tracker mode: {}".format(mode))
 
 def write_results(filename, results):
     save_format = '{frame},{id},{x1},{y1},{w},{h},{s},-1,-1,-1\n'
@@ -136,11 +147,7 @@ class MOTEvaluator:
         track_time = 0
         n_samples = len(self.dataloader) - 1
         
-        if self.args.occ:
-            print("[Fast]: Enabled.")
-            tracker = Fasttracker(self.args, self.config)
-        else:
-            tracker = BYTETracker(self.args)
+        tracker = build_tracker(self.args.tracker, self.args, self.config)
         ori_thresh = self.args.track_thresh
         for cur_iter, (imgs, _, info_imgs, ids) in enumerate(
             progress_bar(self.dataloader)
@@ -174,10 +181,7 @@ class MOTEvaluator:
                 if video_name not in video_names:
                     video_names[video_id] = video_name
                 if frame_id == 1:
-                    if self.args.occ:
-                        tracker = Fasttracker(self.args, self.config)
-                    else:
-                        tracker = BYTETracker(self.args)
+                    tracker = build_tracker(self.args.tracker, self.args, self.config)
                     if len(results) != 0:
                         result_filename = os.path.join(result_folder, '{}.txt'.format(video_names[video_id - 1]))
                         write_results(result_filename, results)

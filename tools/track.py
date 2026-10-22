@@ -114,8 +114,18 @@ def make_parser():
     parser.add_argument("--min-box-area", type=float, default=100, help='filter out tiny boxes')
 
     parser.add_argument("--config", type=str, help="Path to config.json")
+    parser.add_argument(
+        "--gt-folder",
+        default="datasets/mot/train",
+        help="MOT ground-truth root used for the built-in CLEAR metric summary",
+    )
     parser.add_argument("--mot20", dest="mot20", default=False, action="store_true", help="test mot20.")
-    parser.add_argument("--occ", default=True, help="enable occlusion.")
+    parser.add_argument(
+        "--tracker",
+        choices=("byte", "fast", "fast-cls"),
+        default="fast",
+        help="tracking algorithm",
+    )
     return parser
 
 
@@ -244,7 +254,7 @@ def main(exp, args, num_gpu):
     if args.mot20:
         gtfiles = glob.glob(os.path.join('datasets/MOT20/train', '*/gt/gt{}.txt'.format(gt_type)))
     else:
-        gtfiles = glob.glob(os.path.join('datasets/mot/train', '*/gt/gt{}.txt'.format(gt_type)))
+        gtfiles = glob.glob(os.path.join(args.gt_folder, '*/gt/gt{}.txt'.format(gt_type)))
     print('gt_files', gtfiles)
     tsfiles = [f for f in glob.glob(os.path.join(results_folder, '*.txt')) if not os.path.basename(f).startswith('eval')]
 
