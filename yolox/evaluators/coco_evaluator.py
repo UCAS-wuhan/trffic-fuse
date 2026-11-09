@@ -58,19 +58,9 @@ class COCOEvaluator:
         decoder=None,
         test_size=None,
     ):
-        """
-        COCO average precision (AP) Evaluation. Iterate inference on the test dataset
-        and the results are evaluated by COCO API.
-
-        NOTE: This function will change training mode to False, please save states if needed.
-
-        Args:
-            model : model to evaluate.
-
-        Returns:
-            ap50_95 (float) : COCO AP of IoU=50:95
-            ap50 (float) : COCO AP of IoU=50
-            summary (sr): summary info of evaluation.
+        """运行训练期间的纯检测验证，不建立轨迹 ID。
+        输入：model、distributed/half、可选 TensorRT/decoder 参数；
+        输出：(AP50:95,AP50,摘要文本)，将图像预测与 COCO GT 对比。
         """
         # TODO half to amp_test
         tensor_type = torch.cuda.HalfTensor if half else torch.cuda.FloatTensor
@@ -134,6 +124,10 @@ class COCOEvaluator:
         return eval_results
 
     def convert_to_coco_format(self, outputs, info_imgs, ids):
+        """把批量检测框恢复到原图并编码为 COCO 预测记录。
+        输入：outputs=[每图 N×7 或 None]、info_imgs、ids；输出：list[dict]。
+        bbox 为原图 xywh，score=obj_prob*class_prob，category_id 映射回 1..9。
+        """
         data_list = []
         for (output, img_h, img_w, img_id) in zip(
             outputs, info_imgs[0], info_imgs[1], ids
@@ -166,6 +160,9 @@ class COCOEvaluator:
         return data_list
 
     def evaluate_prediction(self, data_dict, statistics):
+        """汇总检测预测并计算 COCO AP。
+        输入：data_dict 预测列表、累计计时 statistics；输出：(AP50:95,AP50,摘要)。
+        """
         if not is_main_process():
             return 0, 0, None
 

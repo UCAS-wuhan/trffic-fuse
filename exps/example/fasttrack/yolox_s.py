@@ -8,6 +8,10 @@ from yolox.exp import Exp as YOLOXExp
 
 class Exp(YOLOXExp):
     def __init__(self):
+        """配置本机九类 YOLOX-S 实验。
+        输入：无；输出：None，设置模型深宽、数据路径、608×1088 尺寸和训练日程。
+        本文件覆盖数据加载；模型、优化器和学习率策略继承 YOLOXExp。
+        """
         super().__init__()
         self.num_classes = 9
         self.depth = 0.33
@@ -31,6 +35,11 @@ class Exp(YOLOXExp):
         self.seed = 42
 
     def get_data_loader(self, batch_size, is_distributed, no_aug=False):
+        """构造带 Mosaic/MixUp 的训练 DataLoader。
+        输入：总 batch_size、is_distributed、no_aug；输出：自定义 DataLoader。
+        每批为图像 [B,3,H,W]、标签 [B,1000,6] 及元信息/图像 ID。
+        标签列为 [class0,cx,cy,w,h,track_id]，框为增强后像素坐标，空行补零。
+        """
         from yolox.data import (
             DataLoader,
             InfiniteSampler,
@@ -87,6 +96,10 @@ class Exp(YOLOXExp):
         )
 
     def get_eval_loader(self, batch_size, is_distributed, testdev=False):
+        """按 COCO images 顺序构造验证 DataLoader。
+        输入：总 batch_size、分布式开关、兼容参数 testdev；输出：PyTorch DataLoader。
+        验证不做随机增强；跟踪入口要求单卡 batch_size=1，保持视频与帧顺序。
+        """
         from yolox.data import MOTDataset, ValTransform
 
         dataset = MOTDataset(
@@ -115,6 +128,9 @@ class Exp(YOLOXExp):
         )
 
     def get_evaluator(self, batch_size, is_distributed, testdev=False):
+        """构造训练期间的检测 AP 评测器。
+        输入：batch_size/is_distributed/testdev；输出：COCOEvaluator，不运行跟踪。
+        """
         from yolox.evaluators import COCOEvaluator
 
         return COCOEvaluator(

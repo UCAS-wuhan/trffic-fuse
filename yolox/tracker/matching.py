@@ -37,6 +37,11 @@ def _indices_to_matches(cost_matrix, indices, thresh):
 
 
 def linear_assignment(cost_matrix, thresh):
+    """求解带最大允许代价的线性指派问题。
+    输入：cost_matrix=[T,D]、thresh 代价上限（不是 IoU 下限）；
+    输出：(matches 行列索引对,unmatched_a,unmatched_b)，用 LAPJV 求解。
+    空代价矩阵时返回空配对和两侧全部索引。
+    """
     if cost_matrix.size == 0:
         return np.empty((0, 2), dtype=int), tuple(range(cost_matrix.shape[0])), tuple(range(cost_matrix.shape[1]))
     matches, unmatched_a, unmatched_b = [], [], []
@@ -51,12 +56,9 @@ def linear_assignment(cost_matrix, thresh):
 
 
 def ious(atlbrs, btlbrs):
-    """
-    Compute cost based on IoU
-    :type atlbrs: list[tlbr] | np.ndarray
-    :type atlbrs: list[tlbr] | np.ndarray
-
-    :rtype ious np.ndarray
+    """计算两组角点框的交并比矩阵。
+    输入：atlbrs=[T,4]、btlbrs=[D,4]；输出：float64 [T,D]。
+    使用 cython_bbox 底层实现；空集合返回对应形状的零矩阵。
     """
     ious = np.zeros((len(atlbrs), len(btlbrs)), dtype=np.float64)
     if ious.size == 0:
@@ -71,12 +73,8 @@ def ious(atlbrs, btlbrs):
 
 
 def iou_distance(atracks, btracks):
-    """
-    Compute cost based on IoU
-    :type atracks: list[STrack]
-    :type btracks: list[STrack]
-
-    :rtype cost_matrix np.ndarray
+    """构造轨迹与检测之间的 IoU 关联代价。
+    输入：两组 STrack 或各自 xyxy 数组；输出：[T,D] 代价矩阵 1-IoU。
     """
 
     if (len(atracks)>0 and isinstance(atracks[0], np.ndarray)) or (len(btracks) > 0 and isinstance(btracks[0], np.ndarray)):
@@ -171,6 +169,10 @@ def fuse_iou(cost_matrix, tracks, detections):
 
 
 def fuse_score(cost_matrix, detections):
+    """用检测置信度对 IoU 相似度降权。
+    输入：cost_matrix=[T,D]（1-IoU）、D 个含 score 的检测对象；
+    输出：[T,D] 新代价矩阵 1-(1-cost)*score，每列使用该检测的分数。
+    """
     if cost_matrix.size == 0:
         return cost_matrix
     iou_sim = 1 - cost_matrix

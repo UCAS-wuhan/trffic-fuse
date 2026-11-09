@@ -8,12 +8,19 @@ from scipy.interpolate import PchipInterpolator
 import argparse
 
 def make_parser():
+    """创建离线轨迹后处理参数解析器。
+    输入：无；输出：ArgumentParser，含 --loadpath/--savepath 两个目录。
+    """
     parser = argparse.ArgumentParser("GSI")
     parser.add_argument("--loadpath", type=str, default=".\\YOLOX_outputs\\yolox_x_mix_det\\run033\\track_results")
     parser.add_argument("--savepath", type=str, default=".\\YOLOX_outputs\\yolox_x_mix_det\\run033\\track_results_gsi")
     return parser
 
 def LinearInterpolation(input_, interval):
+    """按 ID 与帧号排序，并为短缺口补线性插值行。
+    输入：input_=[R,10] MOT 数组、interval 最大端点帧差的严格上限；
+    输出：[R+K,10] 数组；默认 interval=20 时仅填充端点差 2..19 的缺口。
+    """
     input_ = input_[np.lexsort([input_[:, 0], input_[:, 1]])]  
     output_ = input_.copy()
 
@@ -35,6 +42,10 @@ def LinearInterpolation(input_, interval):
 
 
 def GaussianSmooth(input_, tau):
+    """备用的逐坐标高斯过程轨迹拟合。
+    输入：input_=[R,10]、tau 核长度尺度参数；输出：十列轨迹行列表。
+    不足两行或拟合异常的 ID 会被跳过。当前 GSInterpolation 不调用此函数。
+    """
     output_ = []
     ids = set(input_[:, 1])
     for id_ in ids:
@@ -73,10 +84,18 @@ def GaussianSmooth(input_, tau):
     return output_
 
 def smooth_track_1d(t, values):
+    """构建一维 PCHIP，并在原时间点求值。
+    输入：t 和 values 各为 [L] 或 [L,1]，时间严格递增；输出：[L] 数组。
+    在原节点求值通常复现原值，不能据函数名宣称执行了高斯平滑。
+    """
     interp = PchipInterpolator(t.flatten(), values.flatten())
     return interp(t.flatten())
 
 def GaussianSmooth_1D(input_):
+    """按轨迹 ID 对四个框坐标调用 PCHIP 节点求值。
+    输入：input_=[R,10]；输出：十列行列表，分数写 1、后三列写 -1。
+    只有一行的 ID 被丢弃；该函数虽命名 GaussianSmooth，但不使用高斯过程。
+    """
     output_ = []
     ids = set(input_[:, 1])
     for id_ in ids:
@@ -107,8 +126,14 @@ def GaussianSmooth_1D(input_):
     return output_
 # GSI
 def GSInterpolation(path_in, path_out, interval, tau):
+    """从单序列轨迹文件读取、补帧并输出离线结果。
+    输入：path_in/path_out、interval、兼容参数 tau；输出：None，写十列 MOT 文本。
+    实际路径是 LinearInterpolation -> GaussianSmooth_1D（PCHIP），tau 未使用。
+    np.loadtxt 要求可索引的二维多行输入；目录批处理会捕获异常后继续。
+    """
     input_ = np.loadtxt(path_in, delimiter=',')
     li = LinearInterpolation(input_, interval)
+    # 实际使用 PCHIP 节点求值；并未调用上面的高斯过程 GaussianSmooth。
     gsi = GaussianSmooth_1D(li)
     np.savetxt(path_out, gsi, fmt='%d,%d,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d,%d')
     

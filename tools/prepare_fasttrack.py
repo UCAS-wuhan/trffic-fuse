@@ -52,6 +52,9 @@ class Manifest:
     excluded_rows: dict[str, int]
 
     def to_dict(self) -> dict:
+        """将清单数据类递归转为可写入 JSON 的字典。
+        输入：self 中的分区、类别和计数；输出：dict，不写文件。
+        """
         return asdict(self)
 
 
@@ -69,6 +72,10 @@ class GroundTruth:
 
 
 def _sequence_info(sequence: Path) -> tuple[int, int, int, int, str]:
+    """读取一个 MOT 序列的图像尺寸、帧数和帧率。
+    输入：sequence 序列目录 Path；输出：(总帧数, 宽, 高, FPS, 图像扩展名)。
+    副作用：读取 seqinfo.ini；文件缺失时抛出 ValueError。
+    """
     config = configparser.ConfigParser()
     path = sequence / "seqinfo.ini"
     if not config.read(path):
@@ -84,6 +91,10 @@ def _sequence_info(sequence: Path) -> tuple[int, int, int, int, str]:
 
 
 def _parse_gt(path: Path, total_frames: int) -> list[GroundTruth]:
+    """解析并校验原始九列 GT。
+    输入：gt.txt 路径、序列总帧数；输出：list[GroundTruth]，框为原图像素 xywh。
+    检查列数、帧范围、正尺寸和已知类别；此处保留待排除类别，由转换主流程过滤。
+    """
     parsed: list[GroundTruth] = []
     with path.open(newline="", encoding="utf-8") as handle:
         for line_number, row in enumerate(csv.reader(handle), start=1):
@@ -114,6 +125,9 @@ def _parse_gt(path: Path, total_frames: int) -> list[GroundTruth]:
 
 
 def _categories() -> list[dict[str, int | str]]:
+    """生成按 COCO ID 排序的九类元数据。
+    输入：模块 CLASS_MAP；输出：list[dict]，每项含 id/name/supercategory，ID 为 1..9。
+    """
     return [
         {"id": category.id, "name": category.name, "supercategory": "traffic"}
         for category in sorted(CLASS_MAP.values(), key=lambda value: value.id)
@@ -121,6 +135,9 @@ def _categories() -> list[dict[str, int | str]]:
 
 
 def _new_coco(split: str) -> dict:
+    """创建带视频扩展字段的空 COCO 容器。
+    输入：split 描述字符串；输出：含 info/images/annotations/videos/categories 的 dict。
+    """
     return {
         "info": {"description": f"FastTrack-Benchmark temporal {split} split"},
         "images": [],
@@ -131,11 +148,18 @@ def _new_coco(split: str) -> dict:
 
 
 def _write_json(path: Path, value: object) -> None:
+    """创建父目录并写出确定格式的 UTF-8 JSON。
+    输入：目标 Path、可序列化对象；输出：None，磁盘文件会被覆盖。
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def _link_sequence(sequence: Path, target: Path) -> None:
+    """建立指向原始视频序列的目录符号链接。
+    输入：原始 sequence 和目标 target Path；输出：None。
+    相同链接保持不变；不同链接替换；目标为实体目录或文件时拒绝覆盖。
+    """
     if target.is_symlink():
         if target.resolve() == sequence.resolve():
             return
@@ -146,6 +170,10 @@ def _link_sequence(sequence: Path, target: Path) -> None:
 
 
 def _mot_row(frame: int, item: GroundTruth) -> str:
+    """把一个验证目标编码为 TrackEval 所需九列 GT 字符串。
+    输入：验证段局部帧号、GroundTruth；输出：frame,id,x,y,w,h,1,1,visibility。
+    原始 track_id 和像素框不变；类别统一为 1，用于类无关轨迹评测。
+    """
     return ",".join(
         [
             str(frame),
@@ -162,6 +190,9 @@ def _mot_row(frame: int, item: GroundTruth) -> str:
 
 
 def _sequence_directories(source: Path) -> Iterable[Path]:
+    """发现可转换的序列目录并按名称排序。
+    输入：source 数据集 train 目录；输出：含 seqinfo.ini 和 gt/gt.txt 的 Path 列表。
+    """
     return sorted(
         path
         for path in source.iterdir()
@@ -170,6 +201,12 @@ def _sequence_directories(source: Path) -> Iterable[Path]:
 
 
 def prepare_dataset(source: Path, output: Path, train_ratio: float = 0.8) -> Manifest:
+    """按每序列时间切分生成检测训练标注与跟踪验证 GT。
+    输入：source 原始 train 目录、output 输出目录、train_ratio（默认 0.8）。
+    输出：Manifest；同时写 annotations/{train,val}.json、val_gt/、manifest.json。
+    图像目录只建立符号链接；验证帧号从 1 重排，文件名保留原帧号。
+    原始类别映射为 COCO 1..9，排除 ignore_region 和 heavy_equipment。
+    """
     source = source.resolve()
     output = output.resolve()
     if not source.is_dir():
@@ -291,6 +328,9 @@ def prepare_dataset(source: Path, output: Path, train_ratio: float = 0.8) -> Man
 
 
 def main() -> None:
+    """数据准备命令行入口。
+    输入：--source/--output/--train-ratio；输出：None，在标准输出打印清单 JSON。
+    """
     parser = argparse.ArgumentParser(description="Prepare FastTracker-Benchmark for YOLOX")
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)

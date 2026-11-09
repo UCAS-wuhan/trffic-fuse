@@ -75,6 +75,11 @@ class MosaicDetection(Dataset):
 
     @Dataset.resize_getitem
     def __getitem__(self, idx):
+        """组合训练样本并保持框与图像几何变换一致。
+        输入：idx；输出：(img,padded_labels,img_info,img_id)。
+        启用 Mosaic 时拼接四图、做透视/仿射和可选 MixUp，最后交给 TrainTransform；
+        本实验返回 float32 [3,H,W] 与 [1000,6] 标签。元信息仅供训练占位。
+        """
         if self.enable_mosaic:
             mosaic_labels = []
             input_dim = self._dataset.input_dim
@@ -160,6 +165,10 @@ class MosaicDetection(Dataset):
             return img, label, img_info, id_
 
     def mixup(self, origin_img, origin_labels, input_dim):
+        """将另一张随机训练图像缩放、翻转、裁剪后与当前图平均混合。
+        输入：origin_img BGR HWC、origin_labels=[N,6]、input_dim=(H,W)；
+        输出：(混合图像, 拼接后的 [N+K,6] 像素 xyxy/class0/id 标签)。
+        """
         jit_factor = random.uniform(*self.mixup_scale)
         FLIP = random.uniform(0, 1) > 0.5
         cp_labels = []

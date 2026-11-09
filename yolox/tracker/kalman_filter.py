@@ -53,21 +53,9 @@ class KalmanFilter(object):
         self._std_weight_velocity = 1. / 160
 
     def initiate(self, measurement):
-        """Create track from unassociated measurement.
-
-        Parameters
-        ----------
-        measurement : ndarray
-            Bounding box coordinates (x, y, a, h) with center position (x, y),
-            aspect ratio a, and height h.
-
-        Returns
-        -------
-        (ndarray, ndarray)
-            Returns the mean vector (8 dimensional) and covariance matrix (8x8
-            dimensional) of the new track. Unobserved velocities are initialized
-            to 0 mean.
-
+        """把四维框观测初始化为八维恒速状态。
+        输入：measurement=[cx,cy,a,h]；输出：(mean=[8], covariance=[8,8])。
+        状态顺序为 cx,cy,a,h,vx,vy,va,vh，初始速度为零；噪声尺度依赖框高度。
         """
         mean_pos = measurement
         mean_vel = np.zeros_like(mean_pos)
@@ -86,23 +74,9 @@ class KalmanFilter(object):
         return mean, covariance
 
     def predict(self, mean, covariance):
-        """Run Kalman filter prediction step.
-
-        Parameters
-        ----------
-        mean : ndarray
-            The 8 dimensional mean vector of the object state at the previous
-            time step.
-        covariance : ndarray
-            The 8x8 dimensional covariance matrix of the object state at the
-            previous time step.
-
-        Returns
-        -------
-        (ndarray, ndarray)
-            Returns the mean vector and covariance matrix of the predicted
-            state. Unobserved velocities are initialized to 0 mean.
-
+        """执行一步无观测的状态预测。
+        输入：mean=[8]、covariance=[8,8]；输出：预测后的两数组。
+        计算 F*mean 与 F*P*F.T+Q；类感知版本可先 set_dt 改变 F 的速度项。
         """
         std_pos = [
             self._std_weight_position * mean[3],
@@ -124,21 +98,8 @@ class KalmanFilter(object):
         return mean, covariance
 
     def project(self, mean, covariance):
-        """Project state distribution to measurement space.
-
-        Parameters
-        ----------
-        mean : ndarray
-            The state's mean vector (8 dimensional array).
-        covariance : ndarray
-            The state's covariance matrix (8x8 dimensional).
-
-        Returns
-        -------
-        (ndarray, ndarray)
-            Returns the projected mean and covariance matrix of the given state
-            estimate.
-
+        """把八维状态投影到四维可观测框空间。
+        输入：mean=[8]、covariance=[8,8]；输出：(观测均值=[4],创新协方差=[4,4])。
         """
         std = [
             self._std_weight_position * mean[3],
@@ -153,20 +114,9 @@ class KalmanFilter(object):
         return mean, covariance + innovation_cov
 
     def multi_predict(self, mean, covariance):
-        """Run Kalman filter prediction step (Vectorized version).
-        Parameters
-        ----------
-        mean : ndarray
-            The Nx8 dimensional mean matrix of the object states at the previous
-            time step.
-        covariance : ndarray
-            The Nx8x8 dimensional covariance matrics of the object states at the
-            previous time step.
-        Returns
-        -------
-        (ndarray, ndarray)
-            Returns the mean vector and covariance matrix of the predicted
-            state. Unobserved velocities are initialized to 0 mean.
+        """矢量化预测多条轨迹，所有输入使用当前同一个运动矩阵。
+        输入：mean=[T,8]、covariance=[T,8,8]；输出：同形状预测数组。
+        需要不同 dt 的轨迹由调用者先分组，不能只改变各轨迹实例滤波器。
         """
         std_pos = [
             self._std_weight_position * mean[:, 3],
@@ -192,24 +142,9 @@ class KalmanFilter(object):
         return mean, covariance
 
     def update(self, mean, covariance, measurement):
-        """Run Kalman filter correction step.
-
-        Parameters
-        ----------
-        mean : ndarray
-            The predicted state's mean vector (8 dimensional).
-        covariance : ndarray
-            The state's covariance matrix (8x8 dimensional).
-        measurement : ndarray
-            The 4 dimensional measurement vector (x, y, a, h), where (x, y)
-            is the center position, a the aspect ratio, and h the height of the
-            bounding box.
-
-        Returns
-        -------
-        (ndarray, ndarray)
-            Returns the measurement-corrected state distribution.
-
+        """融合检测框观测，执行卡尔曼校正。
+        输入：mean=[8]、covariance=[8,8]、measurement=[cx,cy,a,h]；
+        输出：(校正 mean=[8],covariance=[8,8])，使用 Cholesky 求解卡尔曼增益。
         """
         projected_mean, projected_cov = self.project(mean, covariance)
 
@@ -227,29 +162,9 @@ class KalmanFilter(object):
 
     def gating_distance(self, mean, covariance, measurements,
                         only_position=False, metric='maha'):
-        """Compute gating distance between state distribution and measurements.
-        A suitable distance threshold can be obtained from `chi2inv95`. If
-        `only_position` is False, the chi-square distribution has 4 degrees of
-        freedom, otherwise 2.
-        Parameters
-        ----------
-        mean : ndarray
-            Mean vector over the state distribution (8 dimensional).
-        covariance : ndarray
-            Covariance of the state distribution (8x8 dimensional).
-        measurements : ndarray
-            An Nx4 dimensional matrix of N measurements, each in
-            format (x, y, a, h) where (x, y) is the bounding box center
-            position, a the aspect ratio, and h the height.
-        only_position : Optional[bool]
-            If True, distance computation is done with respect to the bounding
-            box center position only.
-        Returns
-        -------
-        ndarray
-            Returns an array of length N, where the i-th element contains the
-            squared Mahalanobis distance between (mean, covariance) and
-            `measurements[i]`.
+        """计算轨迹预测与若干观测的统计距离。
+        输入：mean/covariance、measurements=[N,4]、only_position、metric；
+        输出：[N] 距离数组，maha 为平方马氏距离；主跟踪路径主要使用 IoU 而非此门控。
         """
         mean, covariance = self.project(mean, covariance)
         if only_position:

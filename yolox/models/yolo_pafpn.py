@@ -11,7 +11,7 @@ from .network_blocks import BaseConv, CSPLayer, DWConv
 
 class YOLOPAFPN(nn.Module):
     """
-    YOLOv3 model. Darknet 53 is the default backbone of this model.
+    CSPDarknet 与路径聚合特征金字塔，为 YOLOX 检测头提供三个分辨率的特征。
     """
 
     def __init__(
@@ -81,12 +81,9 @@ class YOLOPAFPN(nn.Module):
         )
 
     def forward(self, input):
-        """
-        Args:
-            inputs: input images.
-
-        Returns:
-            Tuple[Tensor]: FPN feature.
+        """由 CSPDarknet 与双向特征融合产生三个尺度的特征图。
+        输入：归一化图像 Tensor [B,3,H,W]；输出：步长 8/16/32 的 Tensor 三元组。
+        YOLOX-S 在 608×1088 输入下对应 [B,128,76,136]/[B,256,38,68]/[B,512,19,34]。
         """
 
         #  backbone

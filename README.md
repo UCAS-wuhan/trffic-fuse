@@ -38,6 +38,8 @@ FastTracker is a general-purpose multi-object tracking framework designed for co
 
 本分支增加了隔离的 `uv` 环境、FastTrack-Benchmark 九类 COCO/MOT 转换、YOLOX-S 单卡训练、三种公开跟踪器模式，以及统一的 TrackEval 消融评测。完整的数据协议、命令、结果和限制见 [`docs/reproduction-report.md`](docs/reproduction-report.md)。
 
+学习代码建议先读 [代码阅读与数据流详解（中文）](docs/code-walkthrough.zh-CN.md)：包含实际调用链、各阶段数组与文件字段、坐标/类别映射、单帧流转示例、跟踪状态机及调试观察点。主调用链的主要函数已补充中文功能与输入输出说明。
+
 核心入口：
 
 ```bash

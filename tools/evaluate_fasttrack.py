@@ -12,6 +12,9 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
 def file_sha256(path):
+    """流式计算一个文件的内容摘要。
+    输入：path；输出：64 位十六进制 SHA-256 字符串；每次读取 1 MiB。
+    """
     digest = hashlib.sha256()
     with Path(path).open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
@@ -20,6 +23,10 @@ def file_sha256(path):
 
 
 def ground_truth_sha256(gt_root):
+    """按相对路径排序，联合哈希各序列 GT 文本内容。
+    输入：gt_root（含 */gt/gt.txt）；输出：SHA-256 字符串；无 GT 时抛 ValueError。
+    包含相对路径、零字节分隔符和文件内容；不包含图像、seqinfo.ini 或 seqmap。
+    """
     gt_root = Path(gt_root)
     paths = sorted(gt_root.glob("*/gt/gt.txt"))
     if not paths:
@@ -35,6 +42,10 @@ def ground_truth_sha256(gt_root):
 
 
 def normalize_mot_results(source, target):
+    """校验、排序并把轨迹文本统一为 MOT 十列。
+    输入：source 七列或十列结果路径、target 路径；输出：None，写规范化 CSV。
+    按帧号/ID 排序，七列行补三个 -1；检查帧号、ID 和正宽高，异常抛 ValueError。
+    """
     rows = []
     with Path(source).open(newline="") as handle:
         for line_number, row in enumerate(csv.reader(handle), start=1):
@@ -62,6 +73,10 @@ def normalize_mot_results(source, target):
 
 
 def validate_sequence_coverage(gt_root, results_dir):
+    """检查预测文件名与 GT 序列集合严格一致。
+    输入：gt_root、results_dir；输出：排序后的序列名列表。
+    缺失、多余序列或空 GT 集合抛 ValueError；不要求每帧都有预测目标。
+    """
     gt_root = Path(gt_root)
     results_dir = Path(results_dir)
     expected = sorted(
@@ -78,6 +93,10 @@ def validate_sequence_coverage(gt_root, results_dir):
 
 
 def make_run_manifest(checkpoint, split_manifest, gt_root, tracker, config):
+    """生成一次评测的输入证据清单。
+    输入：checkpoint、split_manifest、gt_root、tracker 名称、config 字典；
+    输出：含绝对路径、模型/划分/GT 内容 SHA-256 与配置的 dict，不写盘。
+    """
     return {
         "checkpoint": str(Path(checkpoint).resolve()),
         "checkpoint_sha256": file_sha256(checkpoint),
@@ -91,6 +110,10 @@ def make_run_manifest(checkpoint, split_manifest, gt_root, tracker, config):
 
 
 def validate_comparable_manifests(manifests):
+    """核对各消融的模型、划分清单和 GT 内容摘要一致。
+    输入：非空 manifest 字典列表；输出：None；不一致时抛 ValueError。
+    本函数供显式调用，main 和批处理脚本未自动调用跨运行比较。
+    """
     if not manifests:
         raise ValueError("at least one manifest is required")
     checkpoint = manifests[0]["checkpoint_sha256"]
@@ -106,6 +129,11 @@ def validate_comparable_manifests(manifests):
 
 
 def summarize_trackeval_result(result):
+    """把 TrackEval 嵌套结果转为可读指标表。
+    输入：按 sequence/person/metric 组织的结果字典；输出：list[dict]。
+    HOTA 对不同 IoU 阈值取均值后乘 100；MOTA/IDF1 也乘 100，FP/FN/IDSW 为整数。
+    COMBINED_SEQ 使用 TrackEval 的聚合结果，不是逐序列百分数算术平均。
+    """
     rows = []
     sequence_names = sorted(name for name in result if name != "COMBINED_SEQ")
     if "COMBINED_SEQ" in result:
@@ -128,6 +156,11 @@ def summarize_trackeval_result(result):
 
 
 def run_trackeval(gt_root, results_dir, output_dir, tracker_name):
+    """规范化轨迹并调用仓库内置 TrackEval。
+    输入：gt_root、results_dir、output_dir、tracker_name；输出：逐序列及总体指标列表。
+    副作用：写 input/<tracker>/data、metrics/ 与 metrics.json；局部兼容旧 NumPy 别名。
+    固定类 person、DO_PREPROC=False，对全部九类目标做类无关轨迹评测。
+    """
     sequences = validate_sequence_coverage(gt_root, results_dir)
     output_dir = Path(output_dir)
     staged = output_dir / "input" / tracker_name / "data"
@@ -186,6 +219,9 @@ def run_trackeval(gt_root, results_dir, output_dir, tracker_name):
 
 
 def make_parser():
+    """构造统一评测命令行接口。
+    输入：无；输出：ArgumentParser，要求 GT/轨迹/输出/模型/划分及跟踪器名称。
+    """
     parser = argparse.ArgumentParser("Evaluate FastTrack MOT results with TrackEval")
     parser.add_argument("--gt-root", required=True)
     parser.add_argument("--results", required=True)
@@ -198,6 +234,9 @@ def make_parser():
 
 
 def main():
+    """写输入证据清单并执行统一 TrackEval。
+    输入：命令行参数；输出：None，保存 run_manifest.json、metrics.json 和详细指标。
+    """
     args = make_parser().parse_args()
     config = json.loads(args.config.read_text()) if args.config else {}
     output = Path(args.output)

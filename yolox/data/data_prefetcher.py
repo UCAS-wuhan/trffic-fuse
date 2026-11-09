@@ -26,6 +26,10 @@ class DataPrefetcher:
         self.preload()
 
     def preload(self):
+        """在独立 CUDA 流中预加载下一批图像和标签。
+        输入：self.loader；输出：None，更新 next_input/next_target；结束时置 None。
+        丢弃图像元信息和 ID；非阻塞复制 CPU Tensor 至 GPU。
+        """
         try:
             self.next_input, self.next_target, _, _ = next(self.loader)
         except StopIteration:
@@ -38,6 +42,10 @@ class DataPrefetcher:
             self.next_target = self.next_target.cuda(non_blocking=True)
 
     def next(self):
+        """交付当前 GPU 批次并异步预取下一批。
+        输入：无；输出：(图像 Tensor [B,3,H,W], 标签 Tensor [B,M,6])，结束时为 None。
+        等待预取流并登记当前流，避免异步 Tensor 存储提前复用。
+        """
         torch.cuda.current_stream().wait_stream(self.stream)
         input = self.next_input
         target = self.next_target

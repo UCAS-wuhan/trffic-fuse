@@ -187,6 +187,11 @@ def _mirror(image, boxes):
 
 
 def preproc(image, input_size, mean, std, swap=(2, 0, 1)):
+    """等比例缩放、右侧/底部填充并归一化图像。
+    输入：BGR [H0,W0,3]、input_size=(H,W)、RGB mean/std、维度置换 swap。
+    输出：(float32 连续数组 [3,H,W], 缩放比 r)。
+    内容放在左上角，填充值 114；BGR 转 RGB、除 255，再减均值除标准差。
+    """
     if len(image.shape) == 3:
         padded_img = np.ones((input_size[0], input_size[1], 3)) * 114.0
     else:
@@ -219,6 +224,12 @@ class TrainTransform:
         self.max_labels = max_labels
 
     def __call__(self, image, targets, input_dim):
+        """把像素 xyxy 标注转换为检测训练所需的填充标签。
+        输入：BGR 图像、targets=[N,6]（xyxy,class0,id）、input_dim=(H,W)。
+        输出：(归一化 float32 [3,H,W], float32 [max_labels,6])；
+        标签列为 class0,cx,cy,w,h,id，框随翻转/缩放变换，仍为像素单位。
+        过滤宽高过小框，全部被过滤时退回原图缩放；截断超量标签并用零补齐。
+        """
         boxes = targets[:, :4].copy()
         labels = targets[:, 4].copy()
         ids = targets[:, 5].copy()
@@ -261,6 +272,7 @@ class TrainTransform:
         ids_t = np.expand_dims(ids_t, 1)
 
         targets_t = np.hstack((labels_t, boxes_t, ids_t))
+        # 检测训练使用前五列，第六列 ID 仅随增强保留；零行表示填充目标。
         padded_labels = np.zeros((self.max_labels, 6))
         padded_labels[range(len(targets_t))[: self.max_labels]] = targets_t[
             : self.max_labels
@@ -295,5 +307,9 @@ class ValTransform:
 
     # assume input is cv2 img for now
     def __call__(self, img, res, input_size):
+        """只预处理验证图像，不把验证框传入模型。
+        输入：BGR 图像 img、兼容参数 res、input_size=(H,W)；
+        输出：(归一化 float32 [3,H,W], float64 [1,5] 全零占位标签)。
+        """
         img, _ = preproc(img, input_size, self.means, self.std, self.swap)
         return img, np.zeros((1, 5))

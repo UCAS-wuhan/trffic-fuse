@@ -10,9 +10,8 @@ from .yolo_pafpn import YOLOPAFPN
 
 class YOLOX(nn.Module):
     """
-    YOLOX model module. The module list is defined by create_yolov3_modules function.
-    The network returns loss values from three YOLO layers during training
-    and detection results during test.
+    YOLOX 检测模型：backbone 提取多尺度特征，head 执行分类、目标率与框回归。
+    训练返回损失字典；推理返回尚未 NMS 的密集预测，不在此维护轨迹 ID。
     """
 
     def __init__(self, backbone=None, head=None):
@@ -27,6 +26,11 @@ class YOLOX(nn.Module):
 
     def forward(self, x, targets=None):
         # fpn output content features of [dark3, dark4, dark5]
+        """执行特征提取与检测头，并按训练状态切换返回格式。
+        输入：x=[B,3,H,W]；训练另需 targets=[B,M,5]（class0,cx,cy,w,h）。
+        输出：训练为 total_loss/iou_loss/conf_loss/cls_loss/l1_loss/num_fg 字典；
+        推理为 Tensor [B,A,5+C]，列为 cx,cy,w,h,obj_prob,C 个类别概率。
+        """
         fpn_outs = self.backbone(x)
 
         if self.training:

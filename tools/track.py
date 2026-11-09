@@ -26,6 +26,9 @@ import json
 
 
 def make_parser():
+    """创建检测与跟踪评测的参数解析器。
+    输入：无；输出：ArgumentParser；--tracker 选择 byte/fast/fast-cls。
+    """
     parser = argparse.ArgumentParser("YOLOX Eval")
     parser.add_argument("-expn", "--experiment-name", type=str, default=None)
     parser.add_argument("-n", "--name", type=str, default=None, help="model name")
@@ -130,6 +133,10 @@ def make_parser():
 
 
 def compare_dataframes(gts, ts):
+    """按序列名关联 GT 与预测表，交给 motmetrics 累积误差。
+    输入：gts/ts 为序列名到 DataFrame 的映射；输出：(累积器列表, 序列名列表)。
+    使用 IoU 距离阈值 0.5；这是内置 MOT 评测，统一消融另用 TrackEval。
+    """
     accs = []
     names = []
     for k, tsacc in ts.items():
@@ -145,6 +152,10 @@ def compare_dataframes(gts, ts):
 
 @logger.catch
 def main(exp, args, num_gpu):
+    """加载检测权重，顺序推理并写出分视频轨迹和内置评测。
+    输入：exp、args、num_gpu；输出：None，写 runNNN/track_results/*.txt。
+    检测输出来自图像与模型；GT 供 AP/MOT 打分，不传入 tracker.update。
+    """
     if args.seed is not None:
         random.seed(args.seed)
         torch.manual_seed(args.seed)
@@ -294,6 +305,10 @@ def main(exp, args, num_gpu):
     logger.info('Completed')
 
 def next_run_dir(base_dir, prefix="run"):
+    """寻找下一个尚不存在的运行目录名称。
+    输入：base_dir、prefix（默认 run）；输出：runNNN 路径字符串。
+    会创建 base_dir，但不创建返回目录；不提供并发占号保证。
+    """
     os.makedirs(base_dir, exist_ok=True)
     i = 1
     while True:
@@ -303,6 +318,10 @@ def next_run_dir(base_dir, prefix="run"):
         i += 1
 
 def write_latest_marker(base_dir, run_dir, results_folder, rank=0, is_distributed=False):
+    """原子写出最新运行位置供批处理脚本读取。
+    输入：实验目录、运行目录、结果目录、rank/分布式开关；输出：None。
+    主进程写 latest_run.txt（JSON，含绝对路径）并打印 RUN_DIR/RESULTS_DIR。
+    """
     if is_distributed and rank != 0:
         return
     tmp = os.path.join(base_dir, ".latest_run.tmp")
@@ -318,9 +337,9 @@ def write_latest_marker(base_dir, run_dir, results_folder, rank=0, is_distribute
     print(f"RESULTS_DIR={payload['results_folder']}")
     
 def load_or_init_config(args):
-    """
-    Loads all run parameters from args.config if provided, otherwise initializes defaults.
-    Returns (run_config, unpacked individual constants).
+    """读取跟踪 JSON，缺省时构造内置配置字典。
+    输入：args.config 路径；输出：run_config dict，并非元组。
+    不会自动把配置字典同步到 args；ByteTrack 与输出过滤仍有直接读取 args 的分支。
     """
     if args.config and os.path.exists(args.config):
         with open(args.config, "r") as f:

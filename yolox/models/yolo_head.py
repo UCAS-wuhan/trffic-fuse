@@ -143,6 +143,11 @@ class YOLOXHead(nn.Module):
             conv.bias = torch.nn.Parameter(b.view(-1), requires_grad=True)
 
     def forward(self, xin, labels=None, imgs=None):
+        """对三个特征尺度分别预测回归、目标存在率与类别。
+        输入：xin 特征 Tensor 三元组；训练另需 labels=[B,M,5]、imgs。
+        输出：训练为六项 loss/统计元组；推理为 [B,A,5+C]，C=9 时 14 列。
+        推理默认解码为输入图像像素 cxcywh，目标率和类别分数已过 sigmoid。
+        """
         outputs = []
         origin_preds = []
         x_shifts = []
@@ -216,6 +221,10 @@ class YOLOXHead(nn.Module):
                 return outputs
 
     def get_output_and_grid(self, output, k, stride, dtype):
+        """将训练分支的单层输出展平并解码中心与尺寸。
+        输入：output=[B,5+C,Hs,Ws]、尺度索引 k、步长 stride、dtype。
+        输出：(decoded=[B,Hs*Ws,5+C], grid=[1,Hs*Ws,2])；中心加网格，宽高取 exp。
+        """
         grid = self.grids[k]
 
         batch_size = output.shape[0]
@@ -236,6 +245,10 @@ class YOLOXHead(nn.Module):
         return output, grid
 
     def decode_outputs(self, outputs, dtype):
+        """将推理回归值解码为网络输入坐标系的像素框。
+        输入：outputs=[B,A,5+C]、dtype，网格尺寸来自 self.hw；输出：同一 Tensor。
+        原地修改前四列：(中心偏移+网格)*stride、exp(宽高)*stride。
+        """
         grids = []
         strides = []
         for (hsize, wsize), stride in zip(self.hw, self.strides):
@@ -263,6 +276,11 @@ class YOLOXHead(nn.Module):
         origin_preds,
         dtype,
     ):
+        """为候选点分配真值并汇总检测损失。
+        输入：outputs=[B,A,5+C]、labels=[B,M,5]、各尺度网格/步长与训练图像。
+        输出：(total_loss, 加权IoU损失, obj损失, cls损失, L1损失, num_fg/num_gts)。
+        零填充行不作有效 GT；使用 SimOTA 分配，track_id 不参与检测损失。
+        """
         bbox_preds = outputs[:, :, :4]  # [batch, n_anchors_all, 4]
         obj_preds = outputs[:, :, 4].unsqueeze(-1)  # [batch, n_anchors_all, 1]
         cls_preds = outputs[:, :, 5:]  # [batch, n_anchors_all, n_cls]
@@ -453,6 +471,11 @@ class YOLOXHead(nn.Module):
         mode="gpu",
     ):
 
+        """用几何候选筛选和 SimOTA 给一张训练图分配正样本。
+        输入：该图 GT 框 [G,4]（cxcywh）、类别 [G]、预测框 [A,4] 及网格/分类分数。
+        输出：(匹配类别, 全候选 fg_mask, 匹配IoU, GT索引, 正样本数)。
+        此处是训练的 GT-候选点分配，不是相邻视频帧的轨迹关联。
+        """
         if mode == "cpu":
             print("------------CPU Mode for This Batch-------------")
             gt_bboxes_per_image = gt_bboxes_per_image.cpu().float()
@@ -627,6 +650,11 @@ class YOLOXHead(nn.Module):
     def dynamic_k_matching(self, cost, pair_wise_ious, gt_classes, num_gt, fg_mask):
         # Dynamic K
         # ---------------------------------------------------------------
+        """根据每个 GT 的 top-k IoU 动态选择正样本数。
+        输入：cost/pair_wise_ious=[G,K]、gt_classes=[G]、num_gt、全候选 fg_mask。
+        输出：(num_fg,gt_matched_classes,pred_ious_this_matching,matched_gt_inds)。
+        多个 GT 争用同一候选时保留最低代价；原地更新 fg_mask。
+        """
         matching_matrix = torch.zeros_like(cost)
 
         ious_in_boxes_matrix = pair_wise_ious

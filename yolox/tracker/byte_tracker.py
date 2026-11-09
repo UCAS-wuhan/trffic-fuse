@@ -15,6 +15,9 @@ class STrack(BaseTrack):
     def __init__(self, tlwh, score):
 
         # wait activate
+        """由单个检测创建尚未激活的轨迹候选。
+        输入：原图 tlwh=[4]、score；输出：None，状态均值/协方差暂为 None。
+        """
         self._tlwh = np.asarray(tlwh, dtype=np.float64)
         self.kalman_filter = None
         self.mean, self.covariance = None, None
@@ -24,6 +27,10 @@ class STrack(BaseTrack):
         self.tracklet_len = 0
 
     def predict(self):
+        """按恒速模型预测当前轨迹一帧后的状态。
+        输入：self.mean=[8]、covariance=[8,8]；输出：None，原地更新两者。
+        非 Tracked 状态将高度速度 vh 置零再预测。
+        """
         mean_state = self.mean.copy()
         if self.state != TrackState.Tracked:
             mean_state[7] = 0
@@ -31,6 +38,9 @@ class STrack(BaseTrack):
 
     @staticmethod
     def multi_predict(stracks):
+        """批量预测轨迹池内所有对象并写回状态。
+        输入：list[STrack]；输出：None；拼成 [T,8] 与 [T,8,8] 调用卡尔曼预测。
+        """
         if len(stracks) > 0:
             multi_mean = np.asarray([st.mean.copy() for st in stracks])
             multi_covariance = np.asarray([st.covariance for st in stracks])
@@ -43,7 +53,10 @@ class STrack(BaseTrack):
                 stracks[i].covariance = cov
 
     def activate(self, kalman_filter, frame_id):
-        """Start a new tracklet"""
+        """将一个检测候选初始化为新轨迹。
+        输入：kalman_filter、frame_id；输出：None，分配 ID 并创建 mean/covariance。
+        首帧创建的轨迹立即确认；后续帧创建的轨迹需要再匹配才对外输出。
+        """
         self.kalman_filter = kalman_filter
         self.track_id = self.next_id()
         self.mean, self.covariance = self.kalman_filter.initiate(self.tlwh_to_xyah(self._tlwh))
@@ -57,6 +70,10 @@ class STrack(BaseTrack):
         self.start_frame = frame_id
 
     def re_activate(self, new_track, frame_id, new_id=False):
+        """用重现的检测重新激活 Lost 轨迹。
+        输入：new_track 检测对象、frame_id、new_id；输出：None，更新卡尔曼状态与分数。
+        new_id=False 时沿用既有 track_id，保留身份连续性。
+        """
         self.mean, self.covariance = self.kalman_filter.update(
             self.mean, self.covariance, self.tlwh_to_xyah(new_track.tlwh)
         )
@@ -69,12 +86,9 @@ class STrack(BaseTrack):
         self.score = new_track.score
 
     def update(self, new_track, frame_id):
-        """
-        Update a matched track
-        :type new_track: STrack
-        :type frame_id: int
-        :type update_feature: bool
-        :return:
+        """用已关联的检测对当前轨迹执行观测校正。
+        输入：new_track（tlwh/score）、frame_id；输出：None。
+        更新 mean/covariance、最近匹配帧、Tracked 状态与 is_activated 确认标志。
         """
         self.frame_id = frame_id
         self.tracklet_len += 1
@@ -90,8 +104,8 @@ class STrack(BaseTrack):
     @property
     # @jit(nopython=True)
     def tlwh(self):
-        """Get current position in bounding box format `(top left x, top left y,
-                width, height)`.
+        """读取当前框的左上角与宽高。
+        输入：self.mean（或未初始化的 _tlwh）；输出：新数组 [x,y,w,h]，原图像素单位。
         """
         if self.mean is None:
             return self._tlwh.copy()
@@ -103,8 +117,8 @@ class STrack(BaseTrack):
     @property
     # @jit(nopython=True)
     def tlbr(self):
-        """Convert bounding box to format `(min x, min y, max x, max y)`, i.e.,
-        `(top left, bottom right)`.
+        """读取当前框的两个角点。
+        输入：self.tlwh；输出：新数组 [x1,y1,x2,y2]，原图像素单位。
         """
         ret = self.tlwh.copy()
         ret[2:] += ret[:2]
@@ -113,8 +127,8 @@ class STrack(BaseTrack):
     @staticmethod
     # @jit(nopython=True)
     def tlwh_to_xyah(tlwh):
-        """Convert bounding box to format `(center x, center y, aspect ratio,
-        height)`, where the aspect ratio is `width / height`.
+        """把左上角尺寸框转为卡尔曼观测。
+        输入：tlwh=[x,y,w,h]；输出：副本 [cx,cy,a,h]，a=w/h，要求 h>0。
         """
         ret = np.asarray(tlwh).copy()
         ret[:2] += ret[2:] / 2
@@ -122,11 +136,17 @@ class STrack(BaseTrack):
         return ret
 
     def to_xyah(self):
+        """读取当前轨迹的四维卡尔曼观测。
+        输入：self.tlwh；输出：[cx,cy,w/h,h] 新数组。
+        """
         return self.tlwh_to_xyah(self.tlwh)
 
     @staticmethod
     # @jit(nopython=True)
     def tlbr_to_tlwh(tlbr):
+        """把角点框转为左上角尺寸框。
+        输入：[x1,y1,x2,y2]；输出：副本 [x1,y1,x2-x1,y2-y1]。
+        """
         ret = np.asarray(tlbr).copy()
         ret[2:] -= ret[:2]
         return ret
@@ -134,6 +154,9 @@ class STrack(BaseTrack):
     @staticmethod
     # @jit(nopython=True)
     def tlwh_to_tlbr(tlwh):
+        """把左上角尺寸框转为角点框。
+        输入：[x,y,w,h]；输出：副本 [x,y,x+w,y+h]。
+        """
         ret = np.asarray(tlwh).copy()
         ret[2:] += ret[:2]
         return ret
@@ -144,6 +167,9 @@ class STrack(BaseTrack):
 
 class BYTETracker(object):
     def __init__(self, args, frame_rate=30):
+        """初始化 ByteTrack 基线的视频级状态。
+        输入：args（阈值/buffer/mot20）、frame_rate；输出：None，建立三池和 KalmanFilter。
+        """
         self.tracked_stracks = []  # type: list[STrack]
         self.lost_stracks = []  # type: list[STrack]
         self.removed_stracks = []  # type: list[STrack]
@@ -157,6 +183,12 @@ class BYTETracker(object):
         self.kalman_filter = KalmanFilter()
 
     def update(self, output_results, img_info, img_size):
+        """执行 ByteTrack 的高分/低分两轮关联。
+        输入：Tensor [N,7]（xyxy,obj,class_prob,class0）或 NumPy [N,5]；
+        img_info 前两项为原高宽，img_size=(网络高,网络宽)；输出：list[STrack]。
+        框除缩放比恢复原图坐标；二轮低分下限 0.1；首轮未匹配的 Lost 可被重激活。
+        副作用：更新轨迹池、卡尔曼状态与内部帧号；不使用类别参与关联。
+        """
         self.frame_id += 1
         activated_starcks = []
         refind_stracks = []
@@ -290,6 +322,9 @@ class BYTETracker(object):
 
 
 def joint_stracks(tlista, tlistb):
+    """按 track_id 合并两组轨迹并去重。
+    输入：两个 list[STrack]；输出：合并列表，ID 冲突时保留前一列表对象。
+    """
     exists = {}
     res = []
     for t in tlista:
@@ -304,6 +339,9 @@ def joint_stracks(tlista, tlistb):
 
 
 def sub_stracks(tlista, tlistb):
+    """从第一组轨迹中排除第二组已有 ID。
+    输入：两个 list[STrack]；输出：按 track_id 差集得到的列表。
+    """
     stracks = {}
     for t in tlista:
         stracks[t.track_id] = t
@@ -315,6 +353,10 @@ def sub_stracks(tlista, tlistb):
 
 
 def remove_duplicate_stracks(stracksa, stracksb):
+    """剔除活动池与丢失池之间高度重叠的重复轨迹。
+    输入：两组轨迹；输出：(保留的活动列表,保留的丢失列表)。
+    以 IoU 距离小于 0.15 判重，并比较 frame_id-start_frame 决定保留项。
+    """
     pdist = matching.iou_distance(stracksa, stracksb)
     pairs = np.where(pdist < 0.15)
     dupa, dupb = list(), list()

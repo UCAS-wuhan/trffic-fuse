@@ -34,6 +34,9 @@ class Trainer:
     def __init__(self, exp, args):
         # init function only defines some basic attr, other attrs like model, optimizer are built in
         # before_train methods.
+        """保存训练上下文并配置混合精度、设备与日志目录。
+        输入：exp 实验对象、args Namespace；输出：None，初始化 Trainer 状态。
+        """
         self.exp = exp
         self.args = args
 
@@ -67,6 +70,9 @@ class Trainer:
         )
 
     def train(self):
+        """执行训练生命周期并在退出时记录训练结束信息。
+        输入：self 中的 exp/args；输出：None；依次初始化、遍历 epoch、结束处理。
+        """
         self.before_train()
         try:
             self.train_in_epoch()
@@ -76,21 +82,33 @@ class Trainer:
             self.after_train()
 
     def train_in_epoch(self):
+        """遍历 start_epoch..max_epoch-1 并运行 epoch 钩子。
+        输入：训练器状态；输出：None，会更新模型、日志与检查点。
+        """
         for self.epoch in range(self.start_epoch, self.max_epoch):
             self.before_epoch()
             self.train_in_iter()
             self.after_epoch()
 
     def train_in_iter(self):
+        """遍历当前 epoch 的 max_iter 个批次。
+        输入：已初始化的数据预取器与模型；输出：None，调用每批前后钩子。
+        """
         for self.iter in range(self.max_iter):
             self.before_iter()
             self.train_one_iter()
             self.after_iter()
 
     def train_one_iter(self):
+        """用一批训练图像执行前向、反向传播和优化器更新。
+        输入：预取器中的 GPU inps=[B,3,H,W]、targets=[B,M,6]。
+        输出：None，更新参数、EMA、学习率与 meter。
+        第六列 track_id 被取出但未用于 loss；模型只接收 [class0,cx,cy,w,h] 五列。
+        """
         iter_start_time = time.time()
 
         inps, targets = self.prefetcher.next()
+        # 加载器携带轨迹 ID，但当前任务只训练检测器，ID 不参与模型损失。
         track_ids = targets[:, :, 5]
         targets = targets[:, :, :5]
         inps = inps.to(self.data_type)
@@ -123,6 +141,9 @@ class Trainer:
         )
 
     def before_train(self):
+        """建立训练所需的模型、优化器、数据、EMA 和检测评测器。
+        输入：self.exp/self.args；输出：None，恢复权重并创建 GPU DataPrefetcher。
+        """
         logger.info("args: {}".format(self.args))
         logger.info("exp value:\n{}".format(self.exp))
 
@@ -186,6 +207,10 @@ class Trainer:
         )
 
     def before_epoch(self):
+        """处理当前轮的增强与损失切换。
+        输入：self.epoch（零基）及 no_aug_epochs；输出：None。
+        按当前条件关闭 Mosaic、启用 L1、每轮检测评测；实际触发轮次需看 epoch+1 条件。
+        """
         logger.info("---> start train epoch{}".format(self.epoch + 1))
 
         if self.epoch + 1 == self.max_epoch - self.exp.no_aug_epochs or self.no_aug:
@@ -203,6 +228,9 @@ class Trainer:
                 self.save_ckpt(ckpt_name="last_mosaic_epoch")
 
     def after_epoch(self):
+        """同步 EMA 属性，保存 latest 并按周期做检测 AP 评测。
+        输入：当前模型/epoch；输出：None，产生检查点和检测日志。
+        """
         if self.use_model_ema:
             self.ema_model.update_attr(self.model)
 
@@ -216,10 +244,8 @@ class Trainer:
         pass
 
     def after_iter(self):
-        """
-        `after_iter` contains two parts of logic:
-            * log information
-            * reset setting of resize
+        """记录批次损失/耗时并周期性切换多尺度输入大小。
+        输入：当前 iter 与 meter；输出：None，更新日志与 self.input_size。
         """
         # log needed information
         if (self.iter + 1) % self.exp.print_interval == 0:
@@ -264,6 +290,10 @@ class Trainer:
         return self.epoch * self.max_iter + self.iter
 
     def resume_train(self, model):
+        """区分断点恢复与预训练微调，返回初始化后的模型。
+        输入：model；输出：model，同时设置 self.start_epoch。
+        resume 恢复 model/optimizer/start_epoch；微调通过 load_ckpt 跳过形状不匹配层。
+        """
         if self.args.resume:
             logger.info("resume training")
             if self.args.ckpt is None:
@@ -297,6 +327,10 @@ class Trainer:
         return model
 
     def evaluate_and_save_model(self):
+        """评测 EMA 或当前检测模型并按 AP50 更新最佳权重。
+        输入：训练器模型/评测器；输出：None，记录 AP50:95/AP50 并恢复训练模式。
+        本仓库选择 best 的指标是 AP50，不是 AP50:95。
+        """
         evalmodel = self.ema_model.ema if self.use_model_ema else self.model
         ap50_95, ap50, summary = self.exp.eval(
             evalmodel, self.evaluator, self.is_distributed
@@ -313,6 +347,10 @@ class Trainer:
         self.best_ap = max(self.best_ap, ap50)
 
     def save_ckpt(self, ckpt_name, update_best_ckpt=False):
+        """保存模型、优化器与下一轮编号。
+        输入：ckpt_name 文件前缀、update_best_ckpt 最佳标记；输出：None。
+        主进程写包含 start_epoch/model/optimizer 的字典；权重属于 Git 忽略产物。
+        """
         if self.rank == 0:
             save_model = self.ema_model.ema if self.use_model_ema else self.model
             logger.info("Save weights to {}".format(self.file_name))

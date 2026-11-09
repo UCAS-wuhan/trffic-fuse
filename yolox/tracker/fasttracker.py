@@ -19,6 +19,10 @@ class STrack(BaseTrack):
     def __init__(self, tlwh, score):
 
         # wait activate
+        """由检测框创建遮挡感知轨迹候选。
+        输入：原图 tlwh=[4]、score；类感知版本另需 cls_id=0..8。
+        输出：None，初始化遮挡计数/历史，mean/covariance 等待 activate 创建。
+        """
         self._tlwh = np.asarray(tlwh, dtype=np.float64)
         self.kalman_filter = None
         self.mean, self.covariance = None, None
@@ -35,6 +39,10 @@ class STrack(BaseTrack):
         self.mean_history = []
 
     def predict(self):
+        """按恒速模型预测当前轨迹一帧后的状态。
+        输入：self.mean=[8]、covariance=[8,8]；输出：None，原地更新两者。
+        非 Tracked 状态将高度速度 vh 置零再预测。
+        """
         mean_state = self.mean.copy()
         if self.state != TrackState.Tracked:
             mean_state[7] = 0
@@ -42,6 +50,9 @@ class STrack(BaseTrack):
 
     @staticmethod
     def multi_predict(stracks):
+        """批量预测轨迹池内所有对象并写回状态。
+        输入：list[STrack]；输出：None；拼成 [T,8] 与 [T,8,8] 调用卡尔曼预测。
+        """
         if len(stracks) > 0:
             multi_mean = np.asarray([st.mean.copy() for st in stracks])
             multi_covariance = np.asarray([st.covariance for st in stracks])
@@ -54,7 +65,10 @@ class STrack(BaseTrack):
                 stracks[i].covariance = cov
 
     def activate(self, kalman_filter, frame_id):
-        """Start a new tracklet"""
+        """将一个检测候选初始化为新轨迹。
+        输入：kalman_filter、frame_id；输出：None，分配 ID 并创建 mean/covariance。
+        首帧创建的轨迹立即确认；后续帧创建的轨迹需要再匹配才对外输出。
+        """
         self.kalman_filter = kalman_filter
         self.track_id = self.next_id()
         self.mean, self.covariance = self.kalman_filter.initiate(self.tlwh_to_xyah(self._tlwh))
@@ -73,6 +87,10 @@ class STrack(BaseTrack):
         self.start_frame = frame_id
 
     def re_activate(self, new_track, frame_id, new_id=False):
+        """用重现的检测重新激活 Lost 轨迹。
+        输入：new_track 检测对象、frame_id、new_id；输出：None，更新卡尔曼状态与分数。
+        new_id=False 时沿用既有 track_id，保留身份连续性。
+        """
         self.mean, self.covariance = self.kalman_filter.update(
             self.mean, self.covariance, self.tlwh_to_xyah(new_track.tlwh)
         )
@@ -89,12 +107,9 @@ class STrack(BaseTrack):
         self.score = new_track.score
 
     def update(self, new_track, frame_id):
-        """
-        Update a matched track
-        :type new_track: STrack
-        :type frame_id: int
-        :type update_feature: bool
-        :return:
+        """用已关联的检测对当前轨迹执行观测校正。
+        输入：new_track（tlwh/score）、frame_id；输出：None。
+        更新 mean/covariance、最近匹配帧、Tracked 状态与 is_activated 确认标志。
         """
         self.frame_id = frame_id
         self.tracklet_len += 1
@@ -115,8 +130,8 @@ class STrack(BaseTrack):
     @property
     # @jit(nopython=True)
     def tlwh(self):
-        """Get current position in bounding box format `(top left x, top left y,
-                width, height)`.
+        """读取当前框的左上角与宽高。
+        输入：self.mean（或未初始化的 _tlwh）；输出：新数组 [x,y,w,h]，原图像素单位。
         """
         if self.mean is None:
             return self._tlwh.copy()
@@ -128,8 +143,8 @@ class STrack(BaseTrack):
     @property
     # @jit(nopython=True)
     def tlbr(self):
-        """Convert bounding box to format `(min x, min y, max x, max y)`, i.e.,
-        `(top left, bottom right)`.
+        """读取当前框的两个角点。
+        输入：self.tlwh；输出：新数组 [x1,y1,x2,y2]，原图像素单位。
         """
         ret = self.tlwh.copy()
         ret[2:] += ret[:2]
@@ -138,8 +153,8 @@ class STrack(BaseTrack):
     @staticmethod
     # @jit(nopython=True)
     def tlwh_to_xyah(tlwh):
-        """Convert bounding box to format `(center x, center y, aspect ratio,
-        height)`, where the aspect ratio is `width / height`.
+        """把左上角尺寸框转为卡尔曼观测。
+        输入：tlwh=[x,y,w,h]；输出：副本 [cx,cy,a,h]，a=w/h，要求 h>0。
         """
         ret = np.asarray(tlwh).copy()
         ret[:2] += ret[2:] / 2
@@ -147,11 +162,17 @@ class STrack(BaseTrack):
         return ret
 
     def to_xyah(self):
+        """读取当前轨迹的四维卡尔曼观测。
+        输入：self.tlwh；输出：[cx,cy,w/h,h] 新数组。
+        """
         return self.tlwh_to_xyah(self.tlwh)
 
     @staticmethod
     # @jit(nopython=True)
     def tlbr_to_tlwh(tlbr):
+        """把角点框转为左上角尺寸框。
+        输入：[x1,y1,x2,y2]；输出：副本 [x1,y1,x2-x1,y2-y1]。
+        """
         ret = np.asarray(tlbr).copy()
         ret[2:] -= ret[:2]
         return ret
@@ -159,6 +180,9 @@ class STrack(BaseTrack):
     @staticmethod
     # @jit(nopython=True)
     def tlwh_to_tlbr(tlwh):
+        """把左上角尺寸框转为角点框。
+        输入：[x,y,w,h]；输出：副本 [x,y,x+w,y+h]。
+        """
         ret = np.asarray(tlwh).copy()
         ret[2:] += ret[:2]
         return ret
@@ -168,7 +192,10 @@ class STrack(BaseTrack):
 
 
 def is_occluded_by(box_a, box_b, iou_thresh=0.7):
-    """Returns True if box_a is significantly overlapped by box_b"""
+    """判断 box_a 是否被 box_b 大面积覆盖。
+    输入：两组 xyxy 框和 iou_thresh（默认 0.7）；输出：bool。
+    实际计算 inter/area_a，而非交并比 IoU；该覆盖关系有方向性。
+    """
     inter = (
         max(0, min(box_a[2], box_b[2]) - max(box_a[0], box_b[0])) *
         max(0, min(box_a[3], box_b[3]) - max(box_a[1], box_b[1]))
@@ -180,6 +207,9 @@ def is_occluded_by(box_a, box_b, iou_thresh=0.7):
     return iou > iou_thresh
 
 def _iou(a, b):
+    """计算两个 xyxy 框的交并比。
+    输入：a/b 各为四元素数组；输出：float，使用连续坐标面积并在分母加小量。
+    """
     ax1, ay1, ax2, ay2 = a
     bx1, by1, bx2, by2 = b
     inter_x1, inter_y1 = max(ax1, bx1), max(ay1, by1)
@@ -194,6 +224,10 @@ def _iou(a, b):
 
 class Fasttracker(object):
     def __init__(self, args, config, frame_rate=30):
+        """创建视频级遮挡感知跟踪状态机。
+        输入：args、config 跟踪/遮挡/可选 ROI 字典、frame_rate；输出：None。
+        初始化 tracked/lost/removed 三池、帧计数、卡尔曼滤波器和像素 ROI 约束。
+        """
         self.tracked_stracks = []  # type: list[STrack]
         self.lost_stracks = []  # type: list[STrack]
         self.removed_stracks = []  # type: list[STrack]
@@ -240,6 +274,13 @@ class Fasttracker(object):
         print("=============================")
 
     def update(self, output_results, img_info, img_size):
+        """把当前帧检测关联到历史轨迹并处理遮挡。
+        输入：output_results 为后处理 Tensor [N,7]（xyxy,obj,class_prob,class0）；
+        普通 fast 也支持 NumPy [N,5]（xyxy,score）。img_info 前两项是原图高宽，
+        img_size=(网络高,网络宽)。输出：已确认且仍 Tracked 的 list[STrack]。
+        内部除缩放比恢复原图坐标；高分首轮关联、0.25 以上低分二轮关联，
+        随后处理遮挡、未确认轨迹、新轨迹与超时；更新三类池和内部帧计数。
+        """
         self.frame_id += 1
         activated_starcks = []
         refind_stracks = []
@@ -467,9 +508,9 @@ class Fasttracker(object):
         return output_stracks
 
     def enforce_environment_constraints(self, t):
-        """
-        Enforce ROI containment and cone direction for a single track t.
-        Assumes t.tlwh exists and t.history (list of tlwh or centers) exists/updated per frame.
+        """根据已配置的 ROI 修补中心历史并约束位移方向。
+        输入：t 轨迹对象；输出：None，可能原地改 mean/mean_history/center_history。
+        ROI 使用原图像素坐标；未配置 ROI 时立即返回，本机四组消融未启用此分支。
         """
         if not self.roi_points:
             return
@@ -571,9 +612,8 @@ class Fasttracker(object):
 
     @staticmethod
     def compute_theta(roi):
-        """
-        Computes the opening angle theta of the direction cone from four ROI points.
-        ROI assumed to be ordered as [(E1), (E2), (O2), (O1)].
+        """由四个有序 ROI 顶点计算两侧方向夹角。
+        输入：roi=[E1,E2,O2,O1]，形状 [4,2]；输出：theta（度）。
         """
         E1, E2, O2, O1 = roi
         v1 = np.array(O2) - np.array(E1)
@@ -585,12 +625,17 @@ class Fasttracker(object):
     
     @staticmethod
     def _get_center_from_tlwh(tlwh):
+        """计算框中心。
+        输入：[x,y,w,h]；输出：float 数组 [x+w/2,y+h/2]。
+        """
         x, y, w, h = tlwh
         return np.array([x + 0.5*w, y + 0.5*h], dtype=float)
 
     @staticmethod
     def _point_in_polygon(pt, poly):
-        """Ray casting; poly shape (M,2). Returns True if inside or on boundary."""
+        """使用水平射线交点奇偶性判断点是否位于多边形内。
+        输入：pt=[x,y]、poly=[M,2]；输出：bool；边界行为依射线实现，不作稳健几何保证。
+        """
         x, y = pt
         inside = False
         n = len(poly)
@@ -605,7 +650,9 @@ class Fasttracker(object):
 
     @staticmethod
     def _closest_point_on_segment(p, a, b):
-        """Project point p to segment ab, return closest point."""
+        """将点投影到有限线段。
+        输入：p/a/b 为二维数组；输出：线段 ab 上距离 p 最近的二维点。
+        """
         ap = p - a
         ab = b - a
         t = np.dot(ap, ab) / (np.dot(ab, ab) + 1e-9)
@@ -614,7 +661,9 @@ class Fasttracker(object):
 
     @classmethod
     def _clamp_point_to_polygon(cls, pt, poly):
-        """Clamp point to nearest point on polygon boundary."""
+        """寻找多边形边界上离给定点最近的位置。
+        输入：pt=[2]、poly=[M,2]；输出：[2] 数组；即使点在内部也会投影到边界。
+        """
         best = None
         best_d2 = 1e18
         n = len(poly)
@@ -630,23 +679,32 @@ class Fasttracker(object):
 
     @staticmethod
     def _normalize(v):
+        """将向量除以模长加 1e-9。
+        输入：向量数组 v；输出：同形状数组，零向量保持为零。
+        """
         n = np.linalg.norm(v)
         return v / (n + 1e-9)
 
     @staticmethod
     def _angle_of(vec):
-        """Angle of vector in radians (−pi, pi]."""
+        """计算二维向量方向角。
+        输入：vec=[x,y]；输出：atan2(y,x) 弧度值。
+        """
         return math.atan2(vec[1], vec[0])
 
     @staticmethod
     def _angle_diff(a, b):
-        """Smallest signed angle a−b in radians (−pi, pi]."""
+        """把两个方向角之差环绕到 [-pi,pi)。
+        输入：a/b 弧度值；输出：最短有符号角差。
+        """
         d = (a - b + math.pi) % (2*math.pi) - math.pi
         return d
 
     @staticmethod
     def _cone_axis_and_theta(roi):
-        """From four ROI points [(E1),(E2),(O2),(O1)] get cone axis unit vector and theta (degrees)."""
+        """从四点 ROI 推导运动锥轴向和开角。
+        输入：roi=[E1,E2,O2,O1]；输出：(二维轴向单位向量, 开角度数)。
+        """
         E1, E2, O2, O1 = roi
         v1 = Fasttracker._normalize(np.array(O2) - np.array(E1))
         v2 = Fasttracker._normalize(np.array(O1) - np.array(E2))
@@ -656,11 +714,9 @@ class Fasttracker(object):
         return axis, theta
 
     def _clamp_to_cone(self, anchor_pt, curr_pt, axis_u, theta_deg):
-        """
-        Enforce a direction cone centered on 'axis_u' with opening angle 'theta_deg'.
-        If the displacement delta = curr_pt - anchor_pt deviates beyond theta/2 from axis_u,
-        clamp delta to the nearest cone boundary while preserving its magnitude.
-        Returns the adjusted current point.
+        """把超出允许方向锥的位移旋转到最近边界。
+        输入：anchor_pt/curr_pt、axis_u 二维向量、theta_deg 开角；
+        输出：修正后的二维当前点，保持位移长度；长度小于 3 像素时直接返回原点。
         """
         delta = np.asarray(curr_pt, dtype=float) - np.asarray(anchor_pt, dtype=float)
         mag = np.linalg.norm(delta)
@@ -697,6 +753,9 @@ class Fasttracker(object):
         return clamped
 
 def joint_stracks(tlista, tlistb):
+    """按 track_id 合并两组轨迹并去重。
+    输入：两个 list[STrack]；输出：合并列表，ID 冲突时保留前一列表对象。
+    """
     exists = {}
     res = []
     for t in tlista:
@@ -711,6 +770,9 @@ def joint_stracks(tlista, tlistb):
 
 
 def sub_stracks(tlista, tlistb):
+    """从第一组轨迹中排除第二组已有 ID。
+    输入：两个 list[STrack]；输出：按 track_id 差集得到的列表。
+    """
     stracks = {}
     for t in tlista:
         stracks[t.track_id] = t
@@ -722,6 +784,10 @@ def sub_stracks(tlista, tlistb):
 
 
 def remove_duplicate_stracks(stracksa, stracksb):
+    """剔除活动池与丢失池之间高度重叠的重复轨迹。
+    输入：两组轨迹；输出：(保留的活动列表,保留的丢失列表)。
+    以 IoU 距离小于 0.15 判重，并比较 frame_id-start_frame 决定保留项。
+    """
     pdist = matching.iou_distance(stracksa, stracksb)
     pairs = np.where(pdist < 0.15)
     dupa, dupb = list(), list()

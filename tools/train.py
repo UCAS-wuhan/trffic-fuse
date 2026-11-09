@@ -12,6 +12,9 @@ import warnings
 
 
 def make_parser():
+    """创建 YOLOX 训练参数解析器。
+    输入：无；输出：ArgumentParser，支持实验配置、权重、恢复训练和 GPU 参数。
+    """
     parser = argparse.ArgumentParser("YOLOX train parser")
     parser.add_argument("-expn", "--experiment-name", type=str, default=None)
     parser.add_argument("-n", "--name", type=str, default=None, help="model name")
@@ -83,6 +86,10 @@ def make_parser():
 
 @logger.catch
 def main(exp, args):
+    """设置随机种子并启动训练器。
+    输入：exp 实验配置对象、args 命令行 Namespace；输出：None。
+    副作用：初始化 GPU 训练并写出日志、TensorBoard 和检查点。
+    """
     if exp.seed is not None:
         random.seed(exp.seed)
         torch.manual_seed(exp.seed)

@@ -4,6 +4,10 @@ import os
 import sys
 
 def main():
+    """解析最新运行标记并向标准输出只打印轨迹目录。
+    输入：命令行位置参数 EXP_DIR；输出：None，stdout 为绝对或标记中的结果路径。
+    支持 JSON 标记与旧纯文本 run_dir；路径无效时打印 stderr 并退出非零。
+    """
     if len(sys.argv) != 2:
         print("Usage: python tools/get_latest_run.py <EXP_DIR>", file=sys.stderr)
         sys.exit(2)

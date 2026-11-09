@@ -42,6 +42,10 @@ DEFAULT_CFG: Dict[str, Any] = {
 
 
 def build_tracker(mode, args, config):
+    """根据模式名创建一个全新的视频跟踪状态机。
+    输入：mode=byte/fast/fast-cls、args Namespace、config dict；输出：对应跟踪器实例。
+    每个新视频都要重新构造，避免把上一视频的轨迹池带入下一视频。
+    """
     if mode == "byte":
         return BYTETracker(args)
     if mode == "fast":
@@ -51,6 +55,11 @@ def build_tracker(mode, args, config):
     raise ValueError("unknown tracker mode: {}".format(mode))
 
 def write_results(filename, results):
+    """把逐帧内存结果写成 MOT 十列文本。
+    输入：filename、results 列表，每项 (frame_id,tlwhs,track_ids,scores)。
+    输出：None；一行一个目标，frame,id,x,y,w,h,score,-1,-1,-1，不含类别。
+    坐标四舍五入至一位小数，分数两位；跳过负 ID，覆盖目标文件。
+    """
     save_format = '{frame},{id},{x1},{y1},{w},{h},{s},-1,-1,-1\n'
     with open(filename, 'w') as f:
         for frame_id, tlwhs, track_ids, scores in results:
@@ -64,6 +73,10 @@ def write_results(filename, results):
 
 
 def write_results_no_score(filename, results):
+    """写出没有置信度的 MOT 十列结果。
+    输入：filename、逐帧 (frame_id,tlwhs,track_ids) 列表；输出：None。
+    缺省分数和后三列均写 -1；用于备用评测路径。
+    """
     save_format = '{frame},{id},{x1},{y1},{w},{h},-1,-1,-1,-1\n'
     with open(filename, 'w') as f:
         for frame_id, tlwhs, track_ids in results:
@@ -78,20 +91,15 @@ def write_results_no_score(filename, results):
 
 class MOTEvaluator:
     """
-    COCO AP Evaluation class.  All the data in the val2017 dataset are processed
-    and evaluated by COCO API.
+    顺序检测与跟踪执行器：写出 MOT 轨迹，同时计算检测 COCO AP。
+    类名中的 MOT 不代表返回 HOTA；统一轨迹指标由 tools.evaluate_fasttrack 计算。
     """
 
     def __init__(
         self, args, dataloader, img_size, confthre, nmsthre, num_classes, config=None):
-        """
-        Args:
-            dataloader (Dataloader): evaluate dataloader.
-            img_size (int): image size after preprocess. images are resized
-                to squares whose shape is (img_size, img_size).
-            confthre (float): confidence threshold ranging from 0 to 1, which
-                is defined in the config file.
-            nmsthre (float): IoU threshold of non-max supression ranging from 0 to 1.
+        """保存顺序验证数据与检测/跟踪参数。
+        输入：args、dataloader、img_size=(H,W)、confthre/nmsthre、类别数与可选 config。
+        输出：None；合并 DEFAULT_CFG 并校验。主跟踪路径按单卡单帧运行，不要求正方形图。
         """
         self.dataloader = dataloader
         self.img_size = img_size
@@ -118,19 +126,13 @@ class MOTEvaluator:
         test_size=None,
         result_folder=None
     ):
-        """
-        COCO average precision (AP) Evaluation. Iterate inference on the test dataset
-        and the results are evaluated by COCO API.
-
-        NOTE: This function will change training mode to False, please save states if needed.
-
-        Args:
-            model : model to evaluate.
-
-        Returns:
-            ap50_95 (float) : COCO AP of IoU=50:95
-            ap50 (float) : COCO AP of IoU=50
-            summary (sr): summary info of evaluation.
+        """顺序执行图像检测、视频跟踪、轨迹落盘和检测 AP 评测。
+        输入：GPU model、distributed/half 开关、可选解码器与 result_folder 等。
+        输出：(AP50:95, AP50, 含耗时和检测指标的摘要字符串)；MOT 指标另行计算。
+        单批格式：(imgs=[1,3,H,W], 占位标签, info_imgs, ids=[1,1])；
+        info_imgs 按字段整理为高/宽/局部帧号/视频 ID Tensor 与路径序列。
+        检测后处理 [N,7] 传入 tracker，frame_id=1 时新建状态机。
+        副作用：模型切为 eval（half 时转半精度），写逐序列结果文件；空检测帧会跳过 update。
         """
         # TODO half to amp_test
         tensor_type = torch.cuda.HalfTensor if half else torch.cuda.FloatTensor
@@ -180,6 +182,7 @@ class MOTEvaluator:
 
                 if video_name not in video_names:
                     video_names[video_id] = video_name
+                # 局部首帧切换视频：重新创建轨迹池，防止跨视频身份关联。
                 if frame_id == 1:
                     tracker = build_tracker(self.args.tracker, self.args, self.config)
                     if len(results) != 0:
@@ -208,6 +211,7 @@ class MOTEvaluator:
             data_list.extend(output_results)
 
             # run tracking
+            # 上游行为：完全空检测帧不调用 update，内部跟踪帧计数也不前进。
             if outputs[0] is not None:
                 online_targets = tracker.update(outputs[0], info_imgs, self.img_size)
                 online_tlwhs = []
@@ -216,6 +220,7 @@ class MOTEvaluator:
                 for t in online_targets:
                     tlwh = t.tlwh
                     tid = t.track_id
+                    # 实际为宽高比过滤：变量虽叫 vertical，判断的是过宽的框。
                     vertical = tlwh[2] / tlwh[3] > 1.6
                     if tlwh[2] * tlwh[3] > self.args.min_box_area and not vertical:
                         online_tlwhs.append(tlwh)
@@ -366,6 +371,11 @@ class MOTEvaluator:
         return eval_results
 
     def convert_to_coco_format(self, outputs, info_imgs, ids):
+        """把网络坐标检测框转为用于 COCO AP 打分的原图像素框。
+        输入：outputs 每图 [N,7]/None、批整理 info_imgs 和 ids；输出：预测字典列表。
+        每项含 image_id/category_id/bbox(xywh)/score/segmentation；class0 映射回 COCO ID。
+        先搬至 CPU，再除缩放比；CPU Tensor 可能共享存储，调用方应留意原地修改。
+        """
         data_list = []
         for (output, img_h, img_w, img_id) in zip(
             outputs, info_imgs[0], info_imgs[1], ids
@@ -398,6 +408,10 @@ class MOTEvaluator:
         return data_list
 
     def evaluate_prediction(self, data_dict, statistics):
+        """调用 COCO API 计算检测 AP 并格式化时延。
+        输入：COCO 预测字典列表、[推理累计秒,跟踪段累计秒,计时批数]；
+        输出：(AP50:95,AP50,摘要)。这里只评检测框，不计算 HOTA/IDF1。
+        """
         if not is_main_process():
             return 0, 0, None
 

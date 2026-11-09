@@ -10,7 +10,8 @@ from .datasets_wrapper import Dataset
 
 class MOTDataset(Dataset):
     """
-    COCO dataset class.
+    读取含 frame_id/video_id/track_id 扩展的 COCO 标注和逐帧图像。
+    训练与验证共用此数据集，返回格式由传入的 preproc 决定。
     """
 
     def __init__(
@@ -21,14 +22,9 @@ class MOTDataset(Dataset):
         img_size=(608, 1088),
         preproc=None,
     ):
-        """
-        COCO dataset initialization. Annotation data are read into memory by COCO API.
-        Args:
-            data_dir (str): dataset root directory
-            json_file (str): COCO json file name
-            name (str): COCO data name (e.g. 'train2017' or 'val2017')
-            img_size (int): target image size after pre-processing
-            preproc: data augmentation strategy
+        """缓存 COCO 标注和图像顺序。
+        输入：data_dir、annotations 下的 json_file、图像子目录 name、(H,W)、preproc。
+        输出：None；self.ids 保留 COCO 图像顺序，class_ids 保存排序后的类别 ID。
         """
         super().__init__(img_size)
         if data_dir is None:
@@ -53,6 +49,11 @@ class MOTDataset(Dataset):
         return [self.load_anno_from_ids(_ids) for _ids in self.ids]
 
     def load_anno_from_ids(self, id_):
+        """将一幅图的 COCO 标注转换为加载器内部格式。
+        输入：全局 image_id；输出：(res, img_info, file_name)。
+        res 为 float64 [N,6]：[x1,y1,x2,y2,class0,track_id]，原图像素坐标；
+        img_info=(原高,原宽,局部帧号,video_id,相对图像路径)，class0 为 0..8。
+        """
         im_ann = self.coco.loadImgs(id_)[0]
         width = im_ann["width"]
         height = im_ann["height"]
@@ -91,6 +92,10 @@ class MOTDataset(Dataset):
         return self.annotations[index][0]
 
     def pull_item(self, index):
+        """读取尚未增强的单张图像和标注副本。
+        输入：数据集索引 index（不是 image_id）；输出：(img,res,img_info,img_id)。
+        img 为 OpenCV BGR uint8 [H0,W0,3]；res 为 [N,6]；img_id 为 [1] 整数数组。
+        """
         id_ = self.ids[index]
 
         res, img_info, file_name = self.annotations[index]
@@ -105,25 +110,11 @@ class MOTDataset(Dataset):
 
     @Dataset.resize_getitem
     def __getitem__(self, index):
-        """
-        One image / label pair for the given index is picked up and pre-processed.
-
-        Args:
-            index (int): data index
-
-        Returns:
-            img (numpy.ndarray): pre-processed image
-            padded_labels (torch.Tensor): pre-processed label data.
-                The shape is :math:`[max_labels, 5]`.
-                each label consists of [class, xc, yc, w, h]:
-                    class (float): class index.
-                    xc, yc (float) : center of bbox whose values range from 0 to 1.
-                    w, h (float) : size of bbox whose values range from 0 to 1.
-            info_img : tuple of h, w, nh, nw, dx, dy.
-                h, w (int): original shape of the image
-                nh, nw (int): shape of the resized image without padding
-                dx, dy (int): pad size
-            img_id (int): same as the input index. Used for evaluation.
+        """加载单帧并应用训练或验证变换。
+        输入：index（由 resize_getitem 装饰器兼容动态输入尺寸）；
+        输出：(img,target,img_info,img_id)，默认批整理再转为 Tensor。
+        训练 target=[M,6]，列为 [class0,cx,cy,w,h,track_id]，像素坐标而非 0..1；
+        验证 target=[1,5] 全零占位。img_info 始终是原高/原宽/帧号/视频 ID/文件名。
         """
         img, target, img_info, img_id = self.pull_item(index)
 

@@ -31,6 +31,12 @@ def filter_box(output, scale_range):
 
 
 def postprocess(prediction, num_classes, conf_thre=0.7, nms_thre=0.45):
+    """将密集检测预测转换为每图稀疏检测框。
+    输入：prediction=[B,A,5+C]（cxcywh,obj,C 类概率）、置信度和 NMS 阈值。
+    输出：长度 B 的 list，每项为 Tensor [N,7] 或 None；
+    七列为 x1,y1,x2,y2,obj_prob,class_prob,class0，仍在网络输入像素坐标系。
+    先原地转换前四列，再按 obj*class 过滤，并在每个类别内部做 NMS。
+    """
     box_corner = prediction.new(prediction.shape)
     box_corner[:, :, 0] = prediction[:, :, 0] - prediction[:, :, 2] / 2
     box_corner[:, :, 1] = prediction[:, :, 1] - prediction[:, :, 3] / 2
@@ -120,12 +126,18 @@ def adjust_box_anns(bbox, scale_ratio, padw, padh, w_max, h_max):
 
 
 def xyxy2xywh(bboxes):
+    """原地将角点坐标转换为左上角与尺寸。
+    输入：[N,4] Tensor 或数组 xyxy；输出：同一对象，变为 x,y,w,h。
+    """
     bboxes[:, 2] = bboxes[:, 2] - bboxes[:, 0]
     bboxes[:, 3] = bboxes[:, 3] - bboxes[:, 1]
     return bboxes
 
 
 def xyxy2cxcywh(bboxes):
+    """原地将角点坐标转换为中心与尺寸。
+    输入：[N,4] Tensor 或数组 xyxy；输出：同一对象，变为 cx,cy,w,h。
+    """
     bboxes[:, 2] = bboxes[:, 2] - bboxes[:, 0]
     bboxes[:, 3] = bboxes[:, 3] - bboxes[:, 1]
     bboxes[:, 0] = bboxes[:, 0] + bboxes[:, 2] * 0.5

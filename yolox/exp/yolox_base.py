@@ -60,6 +60,10 @@ class Exp(BaseExp):
         self.nmsthre = 0.65
 
     def get_model(self):
+        """按实验深度、宽度与类别数构建并缓存 YOLOX。
+        输入：self.depth/width/num_classes；输出：YOLOX(backbone=YOLOPAFPN, head=YOLOXHead)。
+        本机子类设置 width=0.5、depth=0.33、num_classes=9，并沿用此方法。
+        """
         from yolox.models import YOLOPAFPN, YOLOX, YOLOXHead
 
         def init_yolo(M):
@@ -138,6 +142,10 @@ class Exp(BaseExp):
         return train_loader
 
     def random_resize(self, data_loader, epoch, rank, is_distributed):
+        """为后续训练批次选择 32 的整数倍输入尺寸。
+        输入：data_loader、epoch、rank、is_distributed；输出：(H,W)。
+        按 input_size 宽高比采样，分布式时广播尺寸，再改变加载器输入维度。
+        """
         tensor = torch.LongTensor(2).cuda()
 
         if rank == 0:
@@ -157,6 +165,9 @@ class Exp(BaseExp):
         return input_size
 
     def get_optimizer(self, batch_size):
+        """按批量缩放学习率，建立带动量 SGD 并缓存。
+        输入：batch_size；输出：optimizer；区分 BN 权重、其他权重和 bias 参数组。
+        """
         if "optimizer" not in self.__dict__:
             if self.warmup_epochs > 0:
                 lr = self.warmup_lr
@@ -185,6 +196,9 @@ class Exp(BaseExp):
         return self.optimizer
 
     def get_lr_scheduler(self, lr, iters_per_epoch):
+        """建立学习率日程对象。
+        输入：基准 lr、iters_per_epoch；输出：LRScheduler，含 warmup 和 no_aug 尾段设置。
+        """
         from yolox.utils import LRScheduler
 
         scheduler = LRScheduler(
@@ -245,4 +259,7 @@ class Exp(BaseExp):
         return evaluator
 
     def eval(self, model, evaluator, is_distributed, half=False):
+        """把检测模型交给指定评测器运行。
+        输入：model、evaluator、is_distributed、half；输出：(AP50:95,AP50,摘要文本)。
+        """
         return evaluator.evaluate(model, is_distributed, half)
