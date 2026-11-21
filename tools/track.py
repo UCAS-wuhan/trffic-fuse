@@ -193,11 +193,15 @@ def main(exp, args, num_gpu):
     if args.tsize is not None:
         exp.test_size = (args.tsize, args.tsize)
 
+    # 调用链 1：按实验配置创建 YOLOX 检测模型；训练好的参数在下方加载。
     model = exp.get_model()
     logger.info("Model Summary: {}".format(get_model_info(model, exp.test_size)))
     #logger.info("Model Structure:\n{}".format(str(model)))
 
+    # 调用链 2：读取 val.json，创建按视频、帧顺序取图的验证集 DataLoader。
+    # 当前 fast-cls 调试配置 batch_size=1，每批对应一帧图像。
     val_loader = exp.get_eval_loader(args.batch_size, is_distributed, args.test)
+    # 调用链 3：创建检测/跟踪流程管理器；真正的 Fasttracker 实例在 evaluate 内创建。
     evaluator = MOTEvaluator(
         args=args,
         dataloader=val_loader,
@@ -220,7 +224,7 @@ def main(exp, args, num_gpu):
         logger.info("loading checkpoint")
         loc = "cuda:{}".format(rank)
         ckpt = torch.load(ckpt_file, map_location=loc)
-        # load the model state dict
+        # 调用链 4：将检查点中的检测器参数加载到 YOLOX 模型，不是加载跟踪器状态。
         model.load_state_dict(ckpt["model"])
         logger.info("loaded checkpoint done.")
 
@@ -245,7 +249,8 @@ def main(exp, args, num_gpu):
         trt_file = None
         decoder = None
 
-    # start evaluate
+    # 调用链 5：进入 yolox/evaluators/mot_evaluator.py 的 MOTEvaluator.evaluate。
+    # 内部依次执行：创建跟踪器 → 逐帧检测 → 后处理 → tracker.update → 保存轨迹。
     *_, summary = evaluator.evaluate(
         model, is_distributed, args.fp16, trt_file, decoder, exp.test_size, results_folder
     )

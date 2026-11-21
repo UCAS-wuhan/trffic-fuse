@@ -42,20 +42,121 @@ FastTracker is a general-purpose multi-object tracking framework designed for co
 
 核心入口：
 
-```bash
-# 数据转换
-scripts/fasttracker_container.sh .venv/bin/python tools/prepare_fasttrack.py \
-  --source /datasets/FastTracker-Benchmark/train --output data/fasttrack
+以下命令均在你手动进入的项目容器内运行。
 
-# YOLOX-S 训练
-FASTTRACKER_CKPT=data/pretrained/yolox_s.pth scripts/train_fasttrack.sh
+```bash
+# 进入已经创建好的容器
+docker exec -it trafficfuse bash
+cd /workspace/TrafficFuse/FastTracker
+
+# 在容器内，将可见的数据集整体链接到项目 data 目录
+mkdir -p data
+ln -sfnT /datasets/FastTracker-Benchmark data/FastTracker-Benchmark
+
+# 数据转换
+.venv/bin/python tools/prepare_fasttrack.py \
+  --source data/FastTracker-Benchmark/train --output data/fasttrack
+
+# 训练 YOLOX-S 检测器，得到更能适应交通目标的模型权重
+.venv/bin/python -m tools.train \
+  --exp_file exps/example/fasttrack/yolox_s.py \
+  --devices 1 \
+  --batch-size 32 \
+  --ckpt data/pretrained/yolox_s.pth
+# 其中训练轮数、数据路径等由 exps/example/fasttrack/yolox_s.py 决定，最佳权重结果为YOLOX_outputs/yolox_s/best_ckpt.pth.tar
 
 # ByteTrack / FastTracker / class-aware FastTracker / GSI 消融与 TrackEval
 scripts/run_fasttrack_ablations.sh YOLOX_outputs/yolox_s/best_ckpt.pth.tar
 ```
 
-`data/` 下的生成数据、全部 `.pth`/`.pth.tar` 权重、`YOLOX_outputs/` 和 `outputs/` 都被 Git 忽略，不会提交模型文件。
+分模块复现的话，具体功能及执行指令如下
+```bash
+# bytetrack
+.venv/bin/python -m tools.track \
+  --exp_file exps/example/fasttrack/yolox_s.py \
+  --experiment-name fasttrack_byte \
+  --ckpt YOLOX_outputs/yolox_s/best_ckpt.pth.tar \
+  --devices 1 --batch-size 1 --fp16 \
+  --tracker byte \
+  --config configs/fasttrack/byte.json \
+  --gt-folder data/fasttrack/val_gt
 
+# 只运行FastTracker中的遮挡处理
+.venv/bin/python -m tools.track \
+  --exp_file exps/example/fasttrack/yolox_s.py \
+  --experiment-name fasttrack_fast \
+  --ckpt YOLOX_outputs/yolox_s/best_ckpt.pth.tar \
+  --devices 1 --batch-size 1 --fp16 \
+  --tracker fast \
+  --config configs/fasttrack/fast.json \
+  --gt-folder data/fasttrack/val_gt
+
+# 类感知 FastTracker
+.venv/bin/python -m tools.track \
+  --exp_file exps/example/fasttrack/yolox_s.py \
+  --experiment-name fasttrack_fast_cls \
+  --ckpt YOLOX_outputs/yolox_s/best_ckpt.pth.tar \
+  --devices 1 --batch-size 1 --fp16 \
+  --tracker fast-cls \
+  --config configs/fasttrack/fast_cls.json \
+  --gt-folder data/fasttrack/val_gt
+
+# GSI（也就是先完成FastTracker中的遮挡处理，再对结果进行插值和平滑）
+FAST_RESULTS=$(.venv/bin/python tools/get_latest_run.py YOLOX_outputs/fasttrack_fast)
+
+.venv/bin/python -m tools.GSI \
+  --loadpath "$FAST_RESULTS" \
+  --savepath YOLOX_outputs/fasttrack_ablations/fast_gsi/results
+```
+
+分别运行最终 TrackEval 评估
+```bash
+# ByteTrack：
+BYTE_RESULTS=$(.venv/bin/python tools/get_latest_run.py YOLOX_outputs/fasttrack_byte)
+
+.venv/bin/python -m tools.evaluate_fasttrack \
+  --gt-root data/fasttrack/val_gt \
+  --results "$BYTE_RESULTS" \
+  --output YOLOX_outputs/fasttrack_ablations/byte \
+  --tracker-name byte \
+  --checkpoint YOLOX_outputs/yolox_s/best_ckpt.pth.tar \
+  --split-manifest data/fasttrack/manifest.json \
+  --config configs/fasttrack/byte.json
+
+# FastTracker：
+FAST_RESULTS=$(.venv/bin/python tools/get_latest_run.py YOLOX_outputs/fasttrack_fast)
+
+.venv/bin/python -m tools.evaluate_fasttrack \
+  --gt-root data/fasttrack/val_gt \
+  --results "$FAST_RESULTS" \
+  --output YOLOX_outputs/fasttrack_ablations/fast \
+  --tracker-name fast \
+  --checkpoint YOLOX_outputs/yolox_s/best_ckpt.pth.tar \
+  --split-manifest data/fasttrack/manifest.json \
+  --config configs/fasttrack/fast.json
+
+# 类感知 FastTracker
+CLS_RESULTS=$(.venv/bin/python tools/get_latest_run.py YOLOX_outputs/fasttrack_fast_cls)
+
+.venv/bin/python -m tools.evaluate_fasttrack \
+  --gt-root data/fasttrack/val_gt \
+  --results "$CLS_RESULTS" \
+  --output YOLOX_outputs/fasttrack_ablations/fast_cls \
+  --tracker-name fast-cls \
+  --checkpoint YOLOX_outputs/yolox_s/best_ckpt.pth.tar \
+  --split-manifest data/fasttrack/manifest.json \
+  --config configs/fasttrack/fast_cls.json
+
+# FastTracker + GSI：
+.venv/bin/python -m tools.evaluate_fasttrack \
+  --gt-root data/fasttrack/val_gt \
+  --results YOLOX_outputs/fasttrack_ablations/fast_gsi/results \
+  --output YOLOX_outputs/fasttrack_ablations/fast_gsi \
+  --tracker-name fast-gsi \
+  --checkpoint YOLOX_outputs/yolox_s/best_ckpt.pth.tar \
+  --split-manifest data/fasttrack/manifest.json \
+  --config configs/fasttrack/fast.json
+```
 
 
 

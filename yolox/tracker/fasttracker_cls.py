@@ -227,6 +227,9 @@ def is_occluded_by(box_a, box_b, iou_thresh=0.7):
     """判断 box_a 是否被 box_b 大面积覆盖。
     输入：两组 xyxy 框和 iou_thresh（默认 0.7）；输出：bool。
     实际计算 inter/area_a，而非交并比 IoU；该覆盖关系有方向性。
+
+    使用时，利用了A 是连续匹配失败的轨迹，B 是本帧匹配成功的已确认轨迹，
+    作出的启发式推断是：A 没被检测匹配到，而它的预测框又被可见目标 B 的框大面积覆盖，于是把 A 当作可能被遮挡的目标
     """
     inter = (
         max(0, min(box_a[2], box_b[2]) - max(box_a[0], box_b[0])) *
@@ -312,12 +315,20 @@ class Fasttracker(object):
         类别进入 STrack.class_id 决定 DT_CLASS 时间步；关联代价仍是 IoU/分数，
         没有类别硬门控。通用五列检测不足以表达本分支所需类别，应使用七列路径。
         """
+        # 【1. 本帧临时容器】这些列表只记录本次 update 的变化，最后合并到 self 的持久轨迹池。
+        # self.frame_id 是跟踪器内部计数；调用方跳过空检测帧时，它不等于数据集真实帧号。
         self.frame_id += 1
+        # activated_starcks：本帧匹配更新/确认或新建的轨迹（变量名沿用原代码拼写）。
         activated_starcks = []
+        # refind_stracks：此前 Lost、本帧重新匹配成功的轨迹，沿用原 track_id。
         refind_stracks = []
+        # lost_stracks / removed_stracks：本帧新变为 Lost / Removed 的轨迹。
         lost_stracks = []
         removed_stracks = []
 
+        # 【2. 解析检测结果并还原原图坐标】正常路径输入为 YOLOX 后处理的 [N,7] Tensor。
+        # 七列为 [x1,y1,x2,y2,obj_conf,cls_conf,class_id]；联合分数为两种置信度之积。
+        # 下方五列分支是遗留通用入口，但不足以提供本类所需类别，不应用于 fast-cls。
         if output_results.shape[1] == 5:
             scores = output_results[:, 4]
             bboxes = output_results[:, :4]
@@ -326,30 +337,41 @@ class Fasttracker(object):
             scores = output_results[:, 4] * output_results[:, 5]
             bboxes = output_results[:, :4]  # x1y1x2y2
         img_h, img_w = img_info[0], img_info[1]
+        # class_ids：每个检测的零基类别编号，用于 STrack 的类别相关运动时间步 dt。
         class_ids = output_results[:, -1].astype(int)
         # class_ids = np.random.randint(0, 9, size=output_results.shape[0])
         scale = min(img_size[0] / float(img_h), img_size[1] / float(img_w))
+        # bboxes：[N,4]，由网络缩放后的 xyxy 还原为原图像素 xyxy。
         bboxes /= scale
 
+        # 【3. 检测分组】高分框用于首次关联和新轨迹初始化；中低分框只用于补救关联。
+        # remain_inds / inds_second 是布尔掩码，对应原始 N 个检测。
         remain_inds = scores > self.det_thresh
         inds_low = scores > 0.25
         inds_high = scores < self.det_thresh
 
         inds_second = np.logical_and(inds_low, inds_high)
+        # dets：score > det_thresh；dets_second：0.25 < score < det_thresh。
+        # 当前比较均为严格不等号，刚好等于边界的框不会进入相应分组。
         dets_second = bboxes[inds_second]
         dets = bboxes[remain_inds]
         scores_keep = scores[remain_inds]
         scores_second = scores[inds_second]
 
         if len(dets) > 0:
+            # 将高分检测包装为 STrack 候选：xyxy → 左上角 xywh，保存分数和类别。
+            # 此时还没有分配新轨迹 ID，也没有初始化卡尔曼状态。
             '''Detections'''
             detections = [STrack(STrack.tlbr_to_tlwh(tlbr), s, cls_id) 
               for (tlbr, s, cls_id) in zip(dets, scores_keep, class_ids[remain_inds])]
         else:
             detections = []
 
-        ''' Add newly detected tracklets to tracked_stracks'''
+        # 【4. 分离已有轨迹】读取上一帧保留在 self.tracked_stracks 中的对象。
+        # is_activated 是“是否确认”；它与 state=Tracked 不是同一个概念。
+        # 后续帧新建的轨迹通常要再次匹配才能确认，首帧新建轨迹可立即确认。
         unconfirmed = []
+        # tracked_stracks：已确认轨迹；unconfirmed：等待进一步检测确认的轨迹。
         tracked_stracks = []  # type: list[STrack]
         for track in self.tracked_stracks:
             if not track.is_activated:
@@ -357,29 +379,37 @@ class Fasttracker(object):
             else:
                 tracked_stracks.append(track)
 
-        ''' Step 2: First association, with high score detection boxes'''
+        # 【5. 第一轮关联：已确认/历史丢失轨迹 ↔ 高分检测】
+        # strack_pool 合并已确认轨迹和历史 Lost 轨迹，并按轨迹 ID 去重。
         strack_pool = joint_stracks(tracked_stracks, self.lost_stracks)
-        # Predict the current location with KF
+        # 类别感知运动预测入口： multi_predict 按每条轨迹的 dt 分组进行卡尔曼预测。
+        # dt 在 activate/update/re_activate 内由轨迹 class_id 查 DT_CLASS 得到。
         STrack.multi_predict(strack_pool)
+        # dists：[轨迹数,检测数] 的匹配代价矩阵，IoU 距离越小越容易匹配。
         dists = matching.iou_distance(strack_pool, detections)
         if not self.args.mot20:
             dists = matching.fuse_score(dists, detections)
+        # fuse_score 将检测分数融入代价；这里没有“类别不同就禁止匹配”的硬限制。
+        # matches 为 (轨迹索引,检测索引)；u_track/u_detection 为未匹配行/列索引。
         matches, u_track, u_detection = matching.linear_assignment(dists, thresh=self.match_thresh)
 
         for itracked, idet in matches:
             track = strack_pool[itracked]
             det = detections[idet]
             if track.state == TrackState.Tracked:
+                # 连续跟踪成功：用检测观测校正运动预测，保留 ID。
                 track.update(detections[idet], self.frame_id)
                 activated_starcks.append(track)
             else:
+                # Lost 轨迹重新出现：恢复为 Tracked，new_id=False 保留原 ID。
                 track.re_activate(det, self.frame_id, new_id=False)
                 refind_stracks.append(track)
             track.is_occluded = False
             track.not_matched =0
             track.occluded_len =0
 
-        ''' Step 3: Second association, with low score detection boxes'''
+        # 【6. 第二轮关联：第一轮未匹配且仍为 Tracked 的轨迹 ↔ 中低分检测】
+        # 低分框可能来自遮挡或模糊，允许维持旧轨迹，但不会在此直接创建新 ID。
         # association the untrack to the low score detections
         if len(dets_second) > 0:
             '''Detections'''
@@ -387,8 +417,11 @@ class Fasttracker(object):
                     for (tlbr, s, cls_id) in zip(dets_second, scores_second, class_ids[inds_second])]
         else:
             detections_second = []
+        # r_tracked_stracks 不包含历史 Lost 轨迹；Lost 的重找只使用第一轮高分检测。
         r_tracked_stracks = [strack_pool[i] for i in u_track if strack_pool[i].state == TrackState.Tracked]
         dists = matching.iou_distance(r_tracked_stracks, detections_second)
+        # 此处重用 matches/u_track：现在索引的是第二轮矩阵，不再是 strack_pool。
+        # 第一轮的 u_detection 仍保留，稍后用于未确认轨迹匹配；低分剩余框被忽略。
         matches, u_track, u_detection_second = matching.linear_assignment(dists, thresh=0.5)
         for itracked, idet in matches:
             track = r_tracked_stracks[itracked]
@@ -405,12 +438,14 @@ class Fasttracker(object):
             track.not_matched =0
             track.occluded_len =0
 
-        ## occlusion handling version
+        # 【7. 遮挡处理：针对两轮关联后仍未匹配的 Tracked 轨迹】
+        # not_matched：自最近一次成功匹配以来的未匹配计数；匹配成功时重置为 0。
         for it in u_track:
             track = r_tracked_stracks[it]
             track.not_matched += 1
 
-            # Try detecting occlusion
+            # 用本帧已更新/确认轨迹作为遮挡参照，调用 is_occluded_by 的几何判定。
+            # 这是框几何启发式，不是图像分割或深度估计得到的真实遮挡标签。
             if not track.is_occluded and track.state == TrackState.Tracked:
                 for other in activated_starcks:
                     if track.track_id == other.track_id:
@@ -419,31 +454,36 @@ class Fasttracker(object):
                         continue
 
                     if is_occluded_by(track.tlbr, other.tlbr):
+                        # is_occluded：当前遮挡标志；occluded_len：遮挡计数。
+                        # last_occluded_frame / was_recently_occluded：记录最近遮挡事件，
+                        # 后面清理历史 Lost 轨迹时会用到，用于暂缓移除。
                         track.is_occluded = True
                         track.occluded_len += 1
                         track.last_occluded_frame = self.frame_id
                         track.was_recently_occluded = True
 
-                        # Reset velocity
+                        # 从历史状态回退速度，减少遮挡后预测漂移。
+                        # mean=[cx,cy,a,h,vx,vy,va,vh]；a 为宽高比，h 为高度。
                         if len(track.mean_history) >= self.reset_velocity_offset_occ:
                             old_mean = track.mean_history[-self.reset_velocity_offset_occ]
                             track.mean[4:8] = old_mean[4:8]
 
-                        # Reset position
+                        # 从历史回退位置和框形状；历史不足时不执行回退。
                         if len(track.mean_history) >= self.reset_pos_offset_occ:
                             old_mean = track.mean_history[-self.reset_pos_offset_occ]
                             track.mean[0:4] = old_mean[0:4]
 
-                        # Enlarge once
+                        # 初次判为遮挡时放大高度；a 不变，因此框宽也同比放大。
                         if track.occluded_len == 1:
                             track.mean[3] *= self.enlarge_bbox_occ  # increase height
                             # track.mean[2] = track.mean[2] / track.mean[3]  # adjust aspect ratio
 
-                        # Dampen motion
+                        # 缩小速度分量，使后续运动预测更保守。
                         track.mean[4:8] *= self.dampen_motion_occ
                         break
 
-            # Handle occlusion flags
+            # 维护遮挡标志及计数；进入遮挡时上方已加一次，此处遮挡分支还会再加一次，
+            # 所以 occluded_len 不能直接解释为精确的“连续遮挡帧数”。
             if not track.is_occluded:
                 track.occluded_len = 0
             else:
@@ -452,7 +492,8 @@ class Fasttracker(object):
             if track.was_recently_occluded and (self.frame_id - track.last_occluded_frame > 40):
                 track.was_recently_occluded = False
 
-            # Finally decide whether to mark as lost
+            # 连续未匹配超过 2 次，且未遮挡或遮挡计数超限时，将轨迹标为 Lost。
+            # 未超限的遮挡轨迹可继续留在 Tracked，等待后续检测重新关联。
             if track.state != TrackState.Lost:
                 if track.not_matched > 2 and (
                     not track.is_occluded or track.occluded_len > self.active_occ_to_lost_thresh
@@ -460,7 +501,8 @@ class Fasttracker(object):
                     track.mark_lost()
                     lost_stracks.append(track)
 
-        '''Deal with unconfirmed tracks, usually tracks with only one beginning frame'''
+        # 【8. 第三轮关联：未确认轨迹 ↔ 第一轮剩余的高分检测】
+        # 这里重新筛选 detections；本轮输出的 u_detection 随后用于新轨迹初始化。
         detections = [detections[i] for i in u_detection]
         dists = matching.iou_distance(unconfirmed, detections)
         if not self.args.mot20:
@@ -470,11 +512,14 @@ class Fasttracker(object):
             unconfirmed[itracked].update(detections[idet], self.frame_id)
             activated_starcks.append(unconfirmed[itracked])
         for it in u_unconfirmed:
+            # 未确认轨迹仍未匹配时，本实现将其标为 Lost（不是立即 Removed）。
             track = unconfirmed[it]
             track.mark_lost()
             lost_stracks.append(track)
             
-        # After handling Stage-2 matches and updating tracks enforece environment constraints:
+        # 【9. 道路结构约束】对本帧更新、重找以及仍保持 Tracked 的其余轨迹施加约束。
+        # enforce_environment_constraints 内做 ROI 历史修补和方向锥限制；无 ROIs 时直接返回。
+        # 新 ID 在下一阶段才初始化，因此此处尚不处理本帧即将新建的轨迹。
         for t in activated_starcks:
             self.enforce_environment_constraints(t)
         for t in refind_stracks:
@@ -483,13 +528,14 @@ class Fasttracker(object):
             if t.state == TrackState.Tracked and t not in activated_starcks and t not in refind_stracks:
                 self.enforce_environment_constraints(t)
 
-        """ Step 4: Init new stracks (with IoU suppression) """
-        # Gather active tracks *now* (already-updated ones + still-tracked ones)
+        # 【10. 将剩余高分检测初始化为新轨迹，同时抑制重复 ID】
+        # active_now：用于重叠检查的当前 Tracked 轨迹集合，先按 track_id 去重。
         active_now = {t.track_id: t for t in self.tracked_stracks if t.state == TrackState.Tracked}
         for t in activated_starcks:
             active_now[t.track_id] = t
         active_now = list(active_now.values())
 
+        # init_iou_thr：新检测与现有轨迹最大 IoU 的抑制阈值。
         init_iou_thr = getattr(self, "init_iou_suppress", None)
         if init_iou_thr is None:
             print("Warn, init not found")
@@ -500,7 +546,7 @@ class Fasttracker(object):
             if track.score < self.det_thresh:
                 continue
 
-            # compute max IoU with any active track this frame
+            # max_iou：该检测与 active_now 中轨迹的最大重叠度，比较的是原图 xyxy 框。
             det_box = STrack.tlwh_to_tlbr(track.tlwh)
             max_iou = 0.0
             for at in active_now:
@@ -509,12 +555,14 @@ class Fasttracker(object):
                 if max_iou >= init_iou_thr:
                     break
 
-            # Only initialize if it does NOT heavily overlap an active track
+            # 重叠不足阈值才分配新 ID，并初始化卡尔曼状态及类别时间步 dt。
+            # 此处 active_now 不随本循环新增轨迹更新；检查针对的是上面收集的集合。
             if max_iou < init_iou_thr:
                 track.activate(self.kalman_filter, self.frame_id)
                 activated_starcks.append(track)
 
-        """ Step 5: Update state"""
+        # 【11. 清理过期 Lost 轨迹】检查的是此前已有的 self.lost_stracks。
+        # end_frame 为轨迹最近一次匹配/激活的帧；超出保留时长且无近期遮挡则 Removed。
         for track in self.lost_stracks:
             recently_occluded = (
                 track.was_recently_occluded and
@@ -527,15 +575,20 @@ class Fasttracker(object):
 
         # print('Ramained match {} s'.format(t4-t3))
 
+        # 【12. 合并持久轨迹池并去重】self 中的列表会保留到下一帧。
+        # Tracked 池：保留仍在跟踪的旧对象，合并本帧更新/新建和重新找回的对象。
         self.tracked_stracks = [t for t in self.tracked_stracks if t.state == TrackState.Tracked]
         self.tracked_stracks = joint_stracks(self.tracked_stracks, activated_starcks)
         self.tracked_stracks = joint_stracks(self.tracked_stracks, refind_stracks)
+        # Lost 池：去掉已回到 Tracked 的 ID，加入本帧刚丢失的轨迹。
         self.lost_stracks = sub_stracks(self.lost_stracks, self.tracked_stracks)
         self.lost_stracks.extend(lost_stracks)
         self.lost_stracks = sub_stracks(self.lost_stracks, self.removed_stracks)
+        # Removed 池：累积本帧已过期的对象；下面再消除 Tracked/Lost 间高度重叠的重复轨迹。
         self.removed_stracks.extend(removed_stracks)
         self.tracked_stracks, self.lost_stracks = remove_duplicate_stracks(self.tracked_stracks, self.lost_stracks)
-        # get scores of lost tracks
+        # 【13. 返回给评测器】只输出 Tracked 池中已确认的轨迹对象，不输出 Lost 池。
+        # 对象含 track_id/tlwh/score；仍保持 Tracked 的遮挡轨迹可能没有本帧检测匹配。
         output_stracks = [track for track in self.tracked_stracks if track.is_activated]
 
         return output_stracks

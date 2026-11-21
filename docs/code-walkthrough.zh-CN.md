@@ -173,7 +173,26 @@ local_frame,track_id,x,y,w,h,1,1,visibility
 
 `manifest.json` 记录来源、分割比例、类别、每视频帧数、目标计数及排除数；它不包含每个框的完整内容。因此运行证据还另算实际 GT 文本的内容哈希。
 
-## 5. 数据进入内存：Dataset 返回什么
+## 5. 程序调用链   数据进入内存：Dataset 返回什么
+
+### 5.1 
+
+```
+tools/track.py 的 __main__
+└── launch(main, ..., args=(exp, args, num_gpu))
+    └── tools/track.py：main(exp, args, num_gpu)
+        ├── 创建 YOLOX 模型、加载权重
+        ├── 创建验证集 DataLoader
+        ├── 创建 MOTEvaluator
+        └── evaluator.evaluate(...)
+            ├── build_tracker("fast-cls", ...)
+            │   └── 创建 fasttracker_cls.Fasttracker
+            └── 逐帧循环
+                ├── model(imgs)              ← 检测目标
+                ├── postprocess(...)        ← 筛选检测框、NMS
+                └── tracker.update(...)     ← 实际执行跟踪
+```
+
 
 ### 5.1 `MOTDataset.load_anno_from_ids(image_id)`
 

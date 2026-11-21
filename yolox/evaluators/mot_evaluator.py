@@ -51,6 +51,8 @@ def build_tracker(mode, args, config):
     if mode == "fast":
         return Fasttracker(args, config)
     if mode == "fast-cls":
+        # 调用链 6.1：该别名来自 yolox/tracker/fasttracker_cls.py 的 Fasttracker 类。
+        # 调用其 __init__，初始化轨迹池、类别感知卡尔曼滤波器和可选 ROI 配置。
         return ClassAwareFasttracker(args, config)
     raise ValueError("unknown tracker mode: {}".format(mode))
 
@@ -140,8 +142,8 @@ class MOTEvaluator:
         if half:
             model = model.half()
         ids = []
-        data_list = []
-        results = []
+        data_list = []  # 全部验证图片的检测预测（COCO 字典），仅供循环结束后计算检测 AP。
+        results = []  # 当前视频的跟踪结果（帧号、框、轨迹 ID、分数），供写入 MOT 文本。
         video_names = defaultdict()
         progress_bar = tqdm if is_main_process() else iter
 
@@ -149,11 +151,15 @@ class MOTEvaluator:
         track_time = 0
         n_samples = len(self.dataloader) - 1
         
+        # 调用链 6：根据 --tracker 创建跟踪器；fast-cls 进入上面的对应分支。
         tracker = build_tracker(self.args.tracker, self.args, self.config)
         ori_thresh = self.args.track_thresh
+        # 调用链 7：逐批读取验证图片；跟踪时 batch_size=1，因此这里是逐帧循环。
         for cur_iter, (imgs, _, info_imgs, ids) in enumerate(
             progress_bar(self.dataloader)
         ):
+            # 阶段一：当前帧的检测推理；关闭梯度记录以减少显存和计算开销，不反向传播。
+            # no_grad 不负责设置模型的评估模式，评估模式已由上面的 model.eval() 设置。
             with torch.no_grad():
                 # init tracker
                 frame_id = info_imgs[2].item()
@@ -186,9 +192,11 @@ class MOTEvaluator:
                 if frame_id == 1:
                     tracker = build_tracker(self.args.tracker, self.args, self.config)
                     if len(results) != 0:
+                        # 阶段三（视频切换时）：将上一视频缓存的轨迹写入 <视频名>.txt。
+                        # 保存的是带 track_id 的 MOT 轨迹，不是 COCO 检测预测。
                         result_filename = os.path.join(result_folder, '{}.txt'.format(video_names[video_id - 1]))
                         write_results(result_filename, results)
-                        results = []
+                        results = []  # 清空上一视频的轨迹缓存，开始收集新视频。
 
                 imgs = imgs.type(tensor_type)
 
@@ -197,22 +205,30 @@ class MOTEvaluator:
                 if is_time_record:
                     start = time.time()
 
+                # 调用链 7.1：YOLOX 前向推理，检测当前帧目标；这里尚未关联轨迹 ID。
                 outputs = model(imgs)
                 if decoder is not None:
                     outputs = decoder(outputs, dtype=outputs.type())
 
+                # 调用链 7.2：按置信度筛选并执行 NMS。
+                # 单帧有效检测为 [N,7]：x1,y1,x2,y2,目标置信度,类别置信度,类别 ID。
                 outputs = postprocess(outputs, self.num_classes, self.confthre, self.nmsthre)
             
                 if is_time_record:
                     infer_end = time_synchronized()
                     inference_time += infer_end - start
 
+            # 检测评测分支：把当前帧检测转成 COCO 预测字典，并还原为原图像素 xywh。
+            # 该副本不含轨迹 ID，只用于检测 AP；原 outputs 继续传给下方跟踪器。
             output_results = self.convert_to_coco_format(outputs, info_imgs, ids)
-            data_list.extend(output_results)
+            data_list.extend(output_results)  # 累积所有视频的检测预测；此处只存内存，不写 JSON。
 
-            # run tracking
+            # 阶段二：使用当前帧检测更新视频轨迹，关联跨帧身份并得到 track_id。
             # 上游行为：完全空检测帧不调用 update，内部跟踪帧计数也不前进。
             if outputs[0] is not None:
+                # 调用链 7.3：真正的逐帧跟踪入口；fast-cls 时进入
+                # yolox/tracker/fasttracker_cls.py 的 Fasttracker.update。
+                # 完成运动预测、检测与轨迹关联、遮挡处理及轨迹状态维护，返回活动轨迹。
                 online_targets = tracker.update(outputs[0], info_imgs, self.img_size)
                 online_tlwhs = []
                 online_ids = []
@@ -226,7 +242,7 @@ class MOTEvaluator:
                         online_tlwhs.append(tlwh)
                         online_ids.append(tid)
                         online_scores.append(t.score)
-                # save results
+                # 将当前帧通过过滤的轨迹暂存内存；真正落盘在视频切换或最后一帧时执行。
                 results.append((frame_id, online_tlwhs, online_ids, online_scores))
 
             if is_time_record:
@@ -234,6 +250,7 @@ class MOTEvaluator:
                 track_time += track_end - infer_end
             
             if cur_iter == len(self.dataloader) - 1:
+                # 阶段三（全部帧处理结束时）：保存最后一个视频，避免它没有下一次切换而漏写。
                 result_filename = os.path.join(result_folder, '{}.txt'.format(video_names[video_id]))
                 write_results(result_filename, results)
 
@@ -243,6 +260,9 @@ class MOTEvaluator:
             data_list = list(itertools.chain(*data_list))
             torch.distributed.reduce(statistics, dst=0)
 
+        # 阶段四：全部图片检测完成后，将 COCO 检测预测与 val.json 中的标注比较，计算 AP。
+        # evaluate_prediction 内写临时预测 JSON 并调用 COCO API；这里不评估轨迹 ID。
+        # 跟踪 MOTA 在 tools/track.py 后续计算，统一 HOTA/IDF1 等由 tools.evaluate_fasttrack 计算。
         eval_results = self.evaluate_prediction(data_list, statistics)
         synchronize()
         return eval_results
